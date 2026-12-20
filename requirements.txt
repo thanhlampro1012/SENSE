@@ -1,0 +1,16 @@
+# Core bắt buộc (chỉ cần NumPy — chạy ngay Demo, 6-DOF solver, Auto-EAR, Dwell Overlay, Fitts Benchmark & Analyze)
+numpy>=1.26.0
+
+# Webcam thật (6-DOF cv2.solvePnP + MediaPipe FaceMesh)
+opencv-python>=4.9.0
+mediapipe>=0.10.14
+
+# Tùy chọn Offline Vietnamese ASR & Dictation (chọn Vosk hoặc faster-whisper + sounddevice)
+# sounddevice>=0.4.6
+# vosk>=0.3.45
+# faster-whisper>=1.0.3
+
+# Tùy chọn Online Google STT (fallback) & Dev
+# SpeechRecognition>=3.10.4
+# PyAudio>=0.2.14
+# pytest>=8.0.0

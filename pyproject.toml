@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "devorbit-sense"
+version = "4.5.0"
+description = "SENSE v4.5 — Multimodal Hands-Free Windows Accessibility & HCI Research System (Switch-Scanning, Full-VN Tone Keyboard, Per-App Rules, Action Macros, Voice 4.0, Steering Law & CHI Stats 2.0)"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26.0"
+]
+
+[project.optional-dependencies]
+vision = [
+  "opencv-python>=4.9.0",
+  "mediapipe>=0.10.14"
+]
+voice-offline = [
+  "vosk>=0.3.45",
+  "faster-whisper>=1.0.3",
+  "sounddevice>=0.4.6"
+]
+voice = [
+  "SpeechRecognition>=3.10.4",
+  "PyAudio>=0.2.14"
+]
+dev = [
+  "pytest>=8.0.0"
+]
+
+[project.scripts]
+sense = "sense.cli:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sense = ["data/*.json"]

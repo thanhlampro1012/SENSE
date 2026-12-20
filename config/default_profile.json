@@ -1,0 +1,434 @@
+{
+  "schema_version": "3.0",
+  "profile_name": "default_adaptive_vi",
+  "camera_index": 0,
+  "dry_run": true,
+  "filter": {
+    "min_cutoff": 1.15,
+    "beta": 0.045,
+    "d_cutoff": 1.0,
+    "deadzone_px": 5.0,
+    "max_spike_px": 360.0,
+    "edge_relax_px": 20.0,
+    "sniper_speed_scale": 0.3
+  },
+  "head_mapping": {
+    "mode": "pose_6dof",
+    "use_virtual_screen": false,
+    "mirror_camera": false,
+    "x_min": 0.34,
+    "x_max": 0.66,
+    "y_min": 0.34,
+    "y_max": 0.64,
+    "invert_x": true,
+    "gain_exponent": 1.25,
+    "yaw_min_deg": -22.0,
+    "yaw_max_deg": 22.0,
+    "pitch_min_deg": -16.0,
+    "pitch_max_deg": 16.0,
+    "yaw_offset_deg": 0.0,
+    "pitch_offset_deg": 0.0,
+    "invert_yaw": false,
+    "invert_pitch": false,
+    "depth_compensation": true,
+    "ref_tz_mm": 600.0,
+    "iris_fine_enabled": true,
+    "iris_fine_gain_px": 36.0,
+    "neutral_iris_x": 0.0,
+    "neutral_iris_y": 0.0,
+    "auto_recenter_enabled": false,
+    "auto_recenter_rate": 0.012,
+    "scroll_pitch_gain": 1.0,
+    "mouth_scroll_mar_threshold": 0.55,
+    "mouth_scroll_toggle_enabled": false,
+    "mouth_open_hold_sec": 0.75,
+    "hot_corners_enabled": true,
+    "hot_corner_size_px": 56,
+    "hot_corner_hold_sec": 0.65,
+    "hot_corners": {
+      "top_left": "radial_menu",
+      "bottom_left": "scroll_mode_toggle",
+      "top_right": "precision_toggle",
+      "bottom_right": "recenter_pose"
+    },
+    "target_fps": 35.0,
+    "monitor_warp_enabled": true,
+    "monitor_warp_hold_sec": 0.55
+  },
+  "blink": {
+    "ear_threshold": 0.21,
+    "wink_diff_threshold": 0.055,
+    "min_frames": 2,
+    "long_blink_frames": 14,
+    "cooldown_sec": 0.55,
+    "min_wink_sec": null,
+    "long_blink_sec": null,
+    "left_ear_threshold": null,
+    "right_ear_threshold": null,
+    "left_open_ear": null,
+    "right_open_ear": null,
+    "calibrated_at": null,
+    "pose_compensation": true,
+    "bilateral_refractory_sec": 0.16,
+    "hysteresis_margin": 0.018,
+    "fatigue_ema_alpha": 0.0
+  },
+  "dwell": {
+    "enabled": true,
+    "radius_px": 22.0,
+    "hold_sec": 0.95,
+    "cooldown_sec": 1.1,
+    "rearm_on_exit": true,
+    "leaky_decay_rate": 2.2,
+    "drag_safe": true,
+    "drag_drop_hold_sec": 1.35,
+    "drag_min_distance_px": 40.0,
+    "stale_frame_sec": 0.45
+  },
+  "safety": {
+    "manual_override_enabled": true,
+    "manual_override_px": 48.0,
+    "manual_override_min_px": 18.0,
+    "manual_override_vel_px_s": 420.0,
+    "manual_override_sec": 3.5,
+    "live_grace_sec": 0.5,
+    "away_pause_sec": 3.5,
+    "away_auto_resume": true,
+    "audio_feedback": true
+  },
+  "overlay": {
+    "enabled": true,
+    "radius_px": 26,
+    "ring_width_px": 4,
+    "alpha": 0.88,
+    "show_in_dry_run": true
+  },
+  "accessibility": {
+    "mini_dock_enabled": false,
+    "zoom_lens_enabled": true,
+    "zoom_lens_factor": 2.5,
+    "zoom_lens_size_px": 210,
+    "context_aware_radial": true,
+    "audio_mode": "wav",
+    "audio_volume": 0.45,
+    "wellness_enabled": true,
+    "wellness_break_interval_min": 20.0,
+    "wellness_low_blink_bpm": 6.0,
+    "switch_scan_enabled": false,
+    "switch_scan_interval_sec": 1.1,
+    "per_app_rules_enabled": true,
+    "per_app_rules": {},
+    "action_macros": {
+      "copy_all": [
+        "select_all",
+        "copy"
+      ],
+      "save_close": [
+        "save",
+        "close_tab"
+      ]
+    },
+    "radial_custom_pages": {}
+  },
+  "voice": {
+    "enabled": true,
+    "language": "vi-VN",
+    "engine": "auto",
+    "vosk_model_path": "",
+    "whisper_model": "small",
+    "whisper_device": "cpu",
+    "whisper_compute_type": "int8",
+    "sample_rate": 16000,
+    "vad_energy_threshold": 0.015,
+    "vad_silence_sec": 0.75,
+    "vad_max_phrase_sec": 8.0,
+    "vosk_grammar_enabled": true,
+    "vosk_command_grammar_override": false,
+    "whisper_hallucination_filter": true,
+    "push_to_dictate": false,
+    "max_short_command_words": 5,
+    "wake_word": "",
+    "dictation_enabled": true,
+    "auto_space": true,
+    "spoken_punctuation": true,
+    "auto_capitalize": true,
+    "auto_proper_nouns": false,
+    "enable_itn": true,
+    "code_symbols_enabled": false,
+    "custom_aliases": {},
+    "dictation_prefixes": [
+      "gõ",
+      "viết",
+      "nhập chữ",
+      "nhap chu",
+      "type",
+      "dictate"
+    ],
+    "macros": {
+      "chèn cảm ơn": "Cảm ơn bạn rất nhiều!",
+      "chèn lời chào": "Xin chào, rất vui được trao đổi với bạn."
+    },
+    "commands": {
+      "left_click": [
+        "nhấp trái",
+        "nhap trai",
+        "bấm",
+        "chọn",
+        "click",
+        "left click"
+      ],
+      "double_click": [
+        "nhấp đúp",
+        "nhap dup",
+        "mở",
+        "double click"
+      ],
+      "right_click": [
+        "chuột phải",
+        "chuot phai",
+        "menu",
+        "right click"
+      ],
+      "middle_click": [
+        "chuột giữa",
+        "chuot giua",
+        "middle click"
+      ],
+      "toggle_drag": [
+        "kéo thả",
+        "keo tha",
+        "drag"
+      ],
+      "drag_start": [
+        "giữ chuột",
+        "giu chuot",
+        "bắt đầu kéo",
+        "bat dau keo",
+        "drag start"
+      ],
+      "drag_end": [
+        "thả chuột",
+        "tha chuot",
+        "kết thúc kéo",
+        "ket thuc keo",
+        "drag end"
+      ],
+      "scroll_down": [
+        "cuộn xuống",
+        "cuon xuong",
+        "xuống",
+        "scroll down"
+      ],
+      "scroll_up": [
+        "cuộn lên",
+        "cuon len",
+        "lên",
+        "scroll up"
+      ],
+      "scroll_left": [
+        "cuộn trái",
+        "cuon trai",
+        "scroll left"
+      ],
+      "scroll_right": [
+        "cuộn phải",
+        "cuon phai",
+        "scroll right"
+      ],
+      "precision_toggle": [
+        "chậm lại",
+        "cham lai",
+        "ngắm tinh",
+        "ngam tinh",
+        "tinh chỉnh",
+        "tinh chinh",
+        "sniper mode"
+      ],
+      "scroll_mode_toggle": [
+        "chế độ cuộn",
+        "che do cuon",
+        "cuộn bằng đầu",
+        "cuon bang dau",
+        "dừng cuộn",
+        "dung cuon",
+        "scroll mode"
+      ],
+      "radial_menu": [
+        "menu nhanh",
+        "bảng lệnh",
+        "bang lenh",
+        "quick menu"
+      ],
+      "osk": [
+        "bàn phím ảo",
+        "ban phim ao",
+        "on screen keyboard"
+      ],
+      "virtual_keyboard": [
+        "bàn phím cảm ứng",
+        "ban phim cam ung",
+        "bàn phím nội bộ",
+        "virtual keyboard"
+      ],
+      "zoom_lens_toggle": [
+        "kính lúp",
+        "kinh lup",
+        "phóng to",
+        "phong to",
+        "zoom lens"
+      ],
+      "mini_dock_toggle": [
+        "thanh nổi",
+        "thanh noi",
+        "mini dock"
+      ],
+      "monitor_warp": [
+        "đổi màn hình",
+        "doi man hinh",
+        "chuyển màn hình",
+        "chuyen man hinh",
+        "next monitor"
+      ],
+      "recenter_pose": [
+        "định tâm",
+        "dinh tam",
+        "về giữa",
+        "ve giua",
+        "recenter"
+      ],
+      "pause": [
+        "tạm dừng",
+        "tam dung",
+        "dừng lại",
+        "dung lai",
+        "pause",
+        "stop"
+      ],
+      "resume": [
+        "tiếp tục",
+        "tiep tuc",
+        "bật lại",
+        "bat lai",
+        "resume"
+      ],
+      "copy": [
+        "sao chép",
+        "sao chep",
+        "copy"
+      ],
+      "paste": [
+        "dán",
+        "paste"
+      ],
+      "cut": [
+        "cắt đoạn",
+        "cat doan",
+        "cut"
+      ],
+      "save": [
+        "lưu lại",
+        "luu lai",
+        "lưu tệp",
+        "save"
+      ],
+      "back": [
+        "quay lại",
+        "quay lai",
+        "back"
+      ],
+      "dictation_on": [
+        "bật gõ chữ",
+        "bat go chu",
+        "chế độ gõ chữ",
+        "che do go chu",
+        "đọc chính tả",
+        "doc chinh ta",
+        "chế độ đọc chính tả",
+        "dictation on",
+        "start dictation"
+      ],
+      "dictation_off": [
+        "tắt gõ chữ",
+        "tat go chu",
+        "dừng gõ chữ",
+        "dung go chu",
+        "kết thúc gõ chữ",
+        "ket thuc go chu",
+        "thoát gõ chữ",
+        "thoat go chu",
+        "dictation off",
+        "stop dictation"
+      ],
+      "enter": [
+        "xuống dòng",
+        "xuong dong",
+        "enter",
+        "gửi tin",
+        "gui tin"
+      ],
+      "backspace": [
+        "xóa ký tự",
+        "xoa ky tu",
+        "xóa một chữ",
+        "xoa mot chu",
+        "backspace"
+      ],
+      "delete_word": [
+        "xóa từ",
+        "xoa tu",
+        "xóa chữ",
+        "xoa chu",
+        "delete word"
+      ],
+      "delete_last_chunk": [
+        "xóa câu vừa nói",
+        "xoa cau vua noi",
+        "xóa câu",
+        "xoa cau",
+        "delete sentence"
+      ],
+      "delete_line": [
+        "xóa dòng",
+        "xoa dong",
+        "delete line"
+      ],
+      "select_all": [
+        "chọn tất cả",
+        "chon tat ca",
+        "select all"
+      ],
+      "undo": [
+        "hoàn tác",
+        "hoan tac",
+        "undo"
+      ],
+      "redo": [
+        "làm lại",
+        "lam lai",
+        "redo"
+      ],
+      "media_play_pause": [
+        "phát nhạc",
+        "phat nhac",
+        "tạm dừng nhạc",
+        "tam dung nhac",
+        "play pause"
+      ],
+      "media_next": [
+        "bài kế tiếp",
+        "bai ke tiep",
+        "next track"
+      ],
+      "media_prev": [
+        "bài trước",
+        "bai truoc",
+        "previous track"
+      ],
+      "switch_scan_toggle": [
+        "quét công tắc",
+        "quet cong tac",
+        "switch scan"
+      ]
+    }
+  }
+}
