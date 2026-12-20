@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "devorbit-sense"
-version = "4.5.0"
-description = "SENSE v4.5 — Multimodal Hands-Free Windows Accessibility & HCI Research System (Switch-Scanning, Full-VN Tone Keyboard, Per-App Rules, Action Macros, Voice 4.0, Steering Law & CHI Stats 2.0)"
+version = "5.0.0"
+description = "SENSE v5.0 — End-User Multimodal Hands-Free Windows Accessibility & HCI Research System (MSAA Magnetic Snap, System Tray, Onboarding Wizard, Device Discovery, Auto-Recovery, Switch-Scanning, Voice 4.0)"
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26.0"

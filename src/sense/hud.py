@@ -32,6 +32,7 @@ from .config import (
     save_profile_backup,
 )
 from .filters import CursorSmoother2D
+from .device_manager import list_cameras, list_microphones, translate_error_friendly
 from .gestures import (
     BlinkGestureDetector,
     DwellClickDetector,
@@ -41,6 +42,7 @@ from .gestures import (
     ProportionalScrollController,
 )
 from .mini_dock import FloatingMiniDock
+from .onboarding import OnboardingWizardDialog, WizardState, apply_wizard_state_to_profile
 from .os_controller import (
     IS_WINDOWS,
     MonitorInfo,
@@ -53,9 +55,11 @@ from .os_controller import (
 from .overlay import DwellOverlayWindow
 from .radial_menu import RadialQuickMenu
 from .switch_scanner import RowColumnScanner
+from .system_tray import WindowsSystemTray, is_autostart_enabled, set_autostart_enabled
+from .target_snap import MagneticSnapController
 from .telemetry_replay import TelemetryRecorder
 from .virtual_keyboard import AssistiveVirtualKeyboard
-from .vision_tracker import BaseVisionTracker, FaceTelemetry
+from .vision_tracker import BaseVisionTracker, FaceTelemetry, WebcamFaceTracker, create_tracker
 from .voice_engine import VoiceListener
 from .wellness import ErgonomicWellnessMonitor
 from .zoom_lens import AssistiveZoomLens
@@ -81,6 +85,9 @@ class SenseHUD:
         profile_path: Optional[Path] = None,
         enable_overlay: Optional[bool] = None,
         telemetry_recorder: Optional[TelemetryRecorder] = None,
+        enable_tray: bool = True,
+        start_in_tray: bool = False,
+        show_wizard_on_start: bool = False,
     ) -> None:
         enable_per_monitor_dpi_awareness()
 
@@ -89,6 +96,12 @@ class SenseHUD:
         self.tracker = tracker
         self.controller = controller
         self.telemetry_recorder = telemetry_recorder
+        self._enable_tray = bool(enable_tray)
+        self._start_in_tray = bool(start_in_tray)
+        self._show_wizard_on_start = bool(show_wizard_on_start)
+        self._window_visible = not self._start_in_tray
+        self._wizard: Optional[OnboardingWizardDialog] = None
+        self.tray: Optional[WindowsSystemTray] = None
         if enable_overlay is not None:
             self.profile.overlay.enabled = bool(enable_overlay)
 
@@ -135,6 +148,11 @@ class SenseHUD:
             low_blink_bpm=self.profile.accessibility.wellness_low_blink_bpm,
         )
         self.ear_calibrator = EarAutoCalibrator()
+        self.target_snap = MagneticSnapController(
+            enabled=self.profile.accessibility.magnetic_snap_enabled,
+            strength=self.profile.accessibility.magnetic_snap_strength,
+            max_radius_px=self.profile.accessibility.magnetic_snap_radius_px,
+        )
         self.audio = AudioFeedbackPlayer(
             enabled=self.profile.safety.audio_feedback,
             mode=self.profile.accessibility.audio_mode,
@@ -191,10 +209,10 @@ class SenseHUD:
         )
 
         self.root = tk.Tk()
-        self.root.title("SENSE v4.5 — Accessibility Controller HUD")
+        self.root.title("SENSE v5.0 — Accessibility Controller HUD")
         self.root.configure(bg="#0b1120")
         self.root.attributes("-topmost", True)
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_window_close_button)
         self.root.bind("<Escape>", self._on_escape_event)
         self.root.bind("<F9>", lambda _e: self._toggle_radial_menu())
         self.root.bind("<space>", self._on_space_switch_event)
@@ -308,6 +326,7 @@ class SenseHUD:
         variable: tk.BooleanVar,
         command: Any,
         fg: str = "#e2e8f0",
+        bg: str = "#0b1120",
         font: Tuple[Any, ...] = ("Segoe UI", 8),
     ) -> tk.Checkbutton:
         return tk.Checkbutton(
@@ -316,12 +335,12 @@ class SenseHUD:
             variable=variable,
             command=command,
             fg=fg,
-            bg="#0b1120",
+            bg=bg,
             selectcolor="#1e293b",
-            activebackground="#0b1120",
+            activebackground=bg,
             activeforeground="#ffffff",
             highlightthickness=1,
-            highlightbackground="#0b1120",
+            highlightbackground=bg,
             highlightcolor="#38bdf8",
             font=font,
         )
@@ -377,7 +396,7 @@ class SenseHUD:
         title_row.pack(fill="x")
         tk.Label(
             title_row,
-            text="SENSE v4.5 Accessibility HUD",
+            text="SENSE v5.0 Accessibility HUD",
             fg="#f8fafc",
             bg="#0f172a",
             font=("Segoe UI", 12, "bold"),
@@ -393,6 +412,40 @@ class SenseHUD:
             pady=2,
         )
         self.lbl_mode_badge.pack(side="right")
+
+        quick_top = tk.Frame(header, bg="#0f172a")
+        quick_top.pack(fill="x", pady=(4, 0))
+        self.btn_simple_mode = self._styled_button(
+            quick_top,
+            text="Chế độ: Đơn giản" if self.profile.accessibility.simple_mode else "Chế độ: Nâng cao",
+            command=self._toggle_simple_mode,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        )
+        self.btn_simple_mode.pack(side="left", padx=(0, 4))
+        self._styled_button(
+            quick_top,
+            text="Hướng dẫn",
+            command=self._open_onboarding_wizard,
+            bg="#0369a1",
+            active_bg="#075985",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        ).pack(side="left", padx=(0, 4))
+        self._styled_button(
+            quick_top,
+            text="Thu khay",
+            command=self._hide_to_tray,
+            bg="#334155",
+            active_bg="#475569",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        ).pack(side="right")
 
         self.lbl_source = tk.Label(
             header,
@@ -458,8 +511,10 @@ class SenseHUD:
         )
         self.lbl_coords.pack(anchor="w")
 
+        self._metrics_adv = tk.Frame(metrics, bg="#0b1120")
+        self._metrics_adv.pack(fill="x")
         self.lbl_pose = tk.Label(
-            metrics,
+            self._metrics_adv,
             text="6-DOF: Yaw 0.0° | Pitch 0.0° | Roll 0.0° | Z 0mm",
             fg="#7dd3fc",
             bg="#0b1120",
@@ -468,7 +523,7 @@ class SenseHUD:
         self.lbl_pose.pack(anchor="w", pady=(2, 0))
 
         self.lbl_ear = tk.Label(
-            metrics,
+            self._metrics_adv,
             text="EAR Trái: 0.000 | Phải: 0.000",
             fg="#e2e8f0",
             bg="#0b1120",
@@ -477,7 +532,7 @@ class SenseHUD:
         self.lbl_ear.pack(anchor="w", pady=(2, 3))
 
         self.lbl_ear_wizard = tk.Label(
-            metrics,
+            self._metrics_adv,
             text="Hiệu chuẩn mắt EAR: sẵn sàng (3s mở mắt + 3 lần nháy 2 mắt)",
             fg="#cbd5e1",
             bg="#0b1120",
@@ -487,13 +542,14 @@ class SenseHUD:
         )
         self.lbl_ear_wizard.pack(fill="x", pady=(0, 3))
 
-        tk.Label(
+        self._lbl_dwell_title = tk.Label(
             metrics,
             text="Tiến độ Dwell-Click (giữ yên để nhấp):",
             fg="#cbd5e1",
             bg="#0b1120",
             font=("Segoe UI", 8),
-        ).pack(anchor="w")
+        )
+        self._lbl_dwell_title.pack(anchor="w")
         self.dwell_bar = ttk.Progressbar(metrics, maximum=100, value=0)
         self.dwell_bar.pack(fill="x", pady=(2, 5))
 
@@ -511,7 +567,9 @@ class SenseHUD:
             font=("Segoe UI", 9, "bold"),
         ).pack(anchor="w")
 
-        opt_row1 = tk.Frame(controls, bg="#0b1120")
+        self._controls_adv = tk.Frame(controls, bg="#0b1120")
+        self._controls_adv.pack(fill="x")
+        opt_row1 = tk.Frame(self._controls_adv, bg="#0b1120")
         opt_row1.pack(fill="x", pady=(2, 2))
         self.var_pose_6dof = tk.BooleanVar(value=(self.profile.head_mapping.mode == "pose_6dof"))
         self._styled_check(opt_row1, "Ánh xạ 6-DOF", self.var_pose_6dof, self._on_toggle_pose_mode).pack(side="left")
@@ -525,7 +583,7 @@ class SenseHUD:
         self.var_mic = tk.BooleanVar(value=self.profile.voice.enabled)
         self._styled_check(opt_row1, "Micro", self.var_mic, self._on_toggle_mic).pack(side="right")
 
-        opt_row2 = tk.Frame(controls, bg="#0b1120")
+        opt_row2 = tk.Frame(self._controls_adv, bg="#0b1120")
         opt_row2.pack(fill="x", pady=(0, 5))
         self.var_virtual_screen = tk.BooleanVar(value=self.profile.head_mapping.use_virtual_screen)
         self._styled_check(
@@ -557,7 +615,8 @@ class SenseHUD:
         self.btn_drag.pack(side="right")
 
         # Hàng nút 1: Tạm dừng & Định tâm 6-DOF
-        btn_row1 = tk.Frame(controls, bg="#0b1120")
+        self._btn_row1 = tk.Frame(controls, bg="#0b1120")
+        btn_row1 = self._btn_row1
         btn_row1.pack(fill="x", pady=(0, 4))
         self.btn_pause = self._styled_button(
             btn_row1, text="Tạm dừng (F8)", command=self._toggle_pause, bg="#b91c1c", active_bg="#991b1b"
@@ -780,6 +839,69 @@ class SenseHUD:
         self.scale_dwell.set(self.profile.dwell.hold_sec)
         self.scale_dwell.pack(side="left", fill="x", expand=True)
 
+        # Khung Thiết bị & Tiện ích Người dùng cuối (v5.0)
+        dev_box = tk.Frame(body, bg="#0f172a", padx=10, pady=6)
+        dev_box.pack(fill="x", padx=12, pady=(0, 6))
+        self._camera_devices = list_cameras(probe_cv2=False)
+        self._camera_map = {d.name: d.index for d in self._camera_devices}
+        cur_cam_label = next(
+            (d.name for d in self._camera_devices if d.index == self.profile.camera_index),
+            self._camera_devices[0].name if self._camera_devices else "Camera 0 (Mặc định)",
+        )
+        dev_row1 = tk.Frame(dev_box, bg="#0f172a")
+        dev_row1.pack(fill="x")
+        tk.Label(dev_row1, text="Camera:", fg="#e2e8f0", bg="#0f172a", font=("Segoe UI", 8, "bold"), width=7, anchor="w").pack(side="left")
+        self.var_camera = tk.StringVar(value=cur_cam_label)
+        self.cmb_camera = ttk.Combobox(
+            dev_row1,
+            textvariable=self.var_camera,
+            values=[d.name for d in self._camera_devices],
+            state="readonly",
+        )
+        self.cmb_camera.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.cmb_camera.bind("<<ComboboxSelected>>", self._on_camera_changed)
+
+        self._mic_devices = list_microphones()
+        self._mic_map = {d.name: d.index for d in self._mic_devices}
+        cur_mic_label = next(
+            (d.name for d in self._mic_devices if d.index == self.profile.voice.microphone_index),
+            self._mic_devices[0].name if self._mic_devices else "Mặc định hệ thống",
+        )
+        dev_row2 = tk.Frame(dev_box, bg="#0f172a")
+        dev_row2.pack(fill="x", pady=(4, 0))
+        tk.Label(dev_row2, text="Micro:", fg="#e2e8f0", bg="#0f172a", font=("Segoe UI", 8, "bold"), width=7, anchor="w").pack(side="left")
+        self.var_mic_device = tk.StringVar(value=cur_mic_label)
+        self.cmb_mic = ttk.Combobox(
+            dev_row2,
+            textvariable=self.var_mic_device,
+            values=[d.name for d in self._mic_devices],
+            state="readonly",
+        )
+        self.cmb_mic.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.cmb_mic.bind("<<ComboboxSelected>>", self._on_mic_device_changed)
+
+        dev_row3 = tk.Frame(dev_box, bg="#0f172a")
+        dev_row3.pack(fill="x", pady=(4, 0))
+        self.var_magnetic_snap = tk.BooleanVar(value=self.profile.accessibility.magnetic_snap_enabled)
+        self._styled_check(
+            dev_row3,
+            "Hút mục tiêu thông minh (MSAA)",
+            self.var_magnetic_snap,
+            self._on_toggle_magnetic_snap,
+            bg="#0f172a",
+        ).pack(side="left")
+
+        self.var_autostart = tk.BooleanVar(
+            value=bool(self.profile.accessibility.autostart_windows or is_autostart_enabled())
+        )
+        self._styled_check(
+            dev_row3,
+            "Tự mở cùng Win",
+            self.var_autostart,
+            self._on_toggle_autostart,
+            bg="#0f172a",
+        ).pack(side="right")
+
         # Khung giọng nói Offline & chế độ Đọc chính tả gõ chữ
         voice_box = tk.Frame(body, bg="#0b1120", padx=12, pady=4)
         voice_box.pack(fill="x")
@@ -818,7 +940,8 @@ class SenseHUD:
         )
         self.lbl_partial.pack(anchor="w", pady=(2, 2))
 
-        v_row = tk.Frame(voice_box, bg="#0b1120")
+        self._voice_test_row = tk.Frame(voice_box, bg="#0b1120")
+        v_row = self._voice_test_row
         v_row.pack(fill="x", pady=(2, 0))
         self.entry_voice = tk.Entry(
             v_row,
@@ -846,7 +969,8 @@ class SenseHUD:
         ).pack(side="left")
 
         # Nhật ký sự kiện có Scrollbar riêng (giới hạn 200 dòng)
-        log_box = tk.Frame(body, bg="#0b1120", padx=12, pady=6)
+        self._log_box = tk.Frame(body, bg="#0b1120", padx=12, pady=6)
+        log_box = self._log_box
         log_box.pack(fill="both", expand=True)
         log_scroll = ttk.Scrollbar(log_box, orient="vertical")
         self.log_text = tk.Text(
@@ -870,6 +994,7 @@ class SenseHUD:
             self.lbl_ear_wizard,
             self.lbl_voice,
         ]
+        self._apply_simple_mode_ui()
 
     def _on_escape_event(self, event: Any = None) -> None:
         # Không cướp phím Escape bật Pause nếu người dùng đang nhập ô giọng nói hoặc mở Combobox
@@ -1067,10 +1192,159 @@ class SenseHUD:
         self.controller.manual_override_min_px = self.profile.safety.manual_override_min_px
         self.controller.manual_override_vel_px_s = self.profile.safety.manual_override_vel_px_s
         self.var_virtual_screen.set(self.profile.head_mapping.use_virtual_screen)
+        self.target_snap.enabled = self.profile.accessibility.magnetic_snap_enabled
+        self.target_snap.strength = self.profile.accessibility.magnetic_snap_strength
+        self.target_snap.max_radius_px = self.profile.accessibility.magnetic_snap_radius_px
+        self.target_snap.reset()
+        self.var_magnetic_snap.set(self.profile.accessibility.magnetic_snap_enabled)
+        self.var_autostart.set(self.profile.accessibility.autostart_windows)
+        cam_label = next(
+            (d.name for d in self._camera_devices if d.index == self.profile.camera_index),
+            None,
+        )
+        if cam_label is not None:
+            self.var_camera.set(cam_label)
+        mic_label = next(
+            (d.name for d in self._mic_devices if d.index == self.profile.voice.microphone_index),
+            None,
+        )
+        if mic_label is not None:
+            self.var_mic_device.set(mic_label)
+        self._apply_simple_mode_ui()
         self._refresh_screen_bounds(force_log=False)
         self._refresh_status_widgets()
         self.audio.play("calib_step")
         self._log(log_msg)
+
+    def _apply_simple_mode_ui(self) -> None:
+        simple = bool(self.profile.accessibility.simple_mode)
+        if hasattr(self, "btn_simple_mode"):
+            self.btn_simple_mode.configure(text="Chế độ: Đơn giản" if simple else "Chế độ: Nâng cao")
+        if simple:
+            self._metrics_adv.pack_forget()
+            self._controls_adv.pack_forget()
+            self._voice_test_row.pack_forget()
+            self._log_box.pack_forget()
+        else:
+            if not self._metrics_adv.winfo_manager():
+                self._metrics_adv.pack(fill="x", before=self._lbl_dwell_title)
+            if not self._controls_adv.winfo_manager():
+                self._controls_adv.pack(fill="x", before=self._btn_row1)
+            if not self._voice_test_row.winfo_manager():
+                self._voice_test_row.pack(fill="x", pady=(2, 0))
+            if not self._log_box.winfo_manager():
+                self._log_box.pack(fill="both", expand=True)
+
+    def _toggle_simple_mode(self) -> None:
+        self.profile.accessibility.simple_mode = not self.profile.accessibility.simple_mode
+        self._apply_simple_mode_ui()
+        self._log(
+            "Đã chuyển sang Chế độ Đơn giản."
+            if self.profile.accessibility.simple_mode
+            else "Đã chuyển sang Chế độ Nâng cao."
+        )
+
+    def _on_toggle_magnetic_snap(self) -> None:
+        enabled = bool(self.var_magnetic_snap.get())
+        self.profile.accessibility.magnetic_snap_enabled = enabled
+        self.target_snap.enabled = enabled
+        self.target_snap.reset()
+        self._log("Đã bật hút mục tiêu thông minh (MSAA)." if enabled else "Đã tắt hút mục tiêu thông minh (MSAA).")
+
+    def _on_toggle_autostart(self) -> None:
+        want = bool(self.var_autostart.get())
+        ok, msg = set_autostart_enabled(want)
+        if ok:
+            self.profile.accessibility.autostart_windows = want
+        else:
+            self.var_autostart.set(not want)
+        self._log(msg)
+
+    def _on_camera_changed(self, _event: Any = None) -> None:
+        new_idx = int(self._camera_map.get(self.var_camera.get(), 0))
+        if new_idx == self.profile.camera_index:
+            return
+        self.profile.camera_index = new_idx
+        if isinstance(self.tracker, WebcamFaceTracker):
+            old_tracker = self.tracker
+            new_tracker = create_tracker(
+                demo_mode=False,
+                camera_index=new_idx,
+                mirror_camera=self.profile.head_mapping.mirror_camera,
+                target_fps=self.profile.head_mapping.target_fps,
+            )
+            try:
+                old_tracker.close()
+            except Exception:
+                pass
+            self.tracker = new_tracker
+            try:
+                self.tracker.start()
+            except Exception as exc:
+                self._log(translate_error_friendly(str(exc)))
+                return
+            self._log(f"Đã chuyển sang Camera {new_idx}.")
+        else:
+            self._log(f"Đã lưu chỉ số Camera {new_idx} (áp dụng khi chạy với webcam thật).")
+
+    def _on_mic_device_changed(self, _event: Any = None) -> None:
+        new_idx = int(self._mic_map.get(self.var_mic_device.get(), -1))
+        self.profile.voice.microphone_index = new_idx
+        self._log(f"Đã chọn micro: {self.var_mic_device.get()} (mã {new_idx}).")
+
+    def _open_onboarding_wizard(self) -> None:
+        self._show_from_tray()
+        if self._wizard is not None:
+            try:
+                self._wizard.win.lift()
+                return
+            except Exception:
+                self._wizard = None
+
+        def _on_done(state: WizardState) -> None:
+            self._wizard = None
+            apply_wizard_state_to_profile(self.profile, state)
+            ok, msg = set_autostart_enabled(state.autostart_windows)
+            if not ok:
+                self._log(msg)
+            self._apply_loaded_profile(self.profile, "Đã hoàn tất thiết lập lần đầu (Onboarding Wizard).")
+            self._save_profile_safe("onboarding_wizard", announce=True)
+
+        self._wizard = OnboardingWizardDialog(
+            self.root,
+            self.profile,
+            on_complete=_on_done,
+            on_start_head_calib=self._start_head_calibration,
+            on_start_ear_calib=self._start_ear_calibration,
+        )
+
+    def _hide_to_tray(self) -> None:
+        if self.tray is None or not self.tray.is_running:
+            self._log("Khay hệ thống chưa sẵn sàng trên môi trường này.")
+            return
+        self._window_visible = False
+        self.root.withdraw()
+        self.tray.show_balloon("SENSE v5.0", "SENSE vẫn đang chạy nền. Nhấp đúp icon khay để mở lại.")
+
+    def _show_from_tray(self) -> None:
+        self._window_visible = True
+        try:
+            self.root.deiconify()
+            self.root.lift()
+        except Exception:
+            pass
+
+    def _toggle_window_visibility(self) -> None:
+        if self._window_visible:
+            self._hide_to_tray()
+        else:
+            self._show_from_tray()
+
+    def _on_window_close_button(self) -> None:
+        if self.profile.accessibility.minimize_to_tray and self.tray is not None and self.tray.is_running:
+            self._hide_to_tray()
+            return
+        self._on_close()
 
     def _sync_smoother_from_profile(self) -> None:
         self.smoother.min_cutoff = self.profile.filter.min_cutoff
@@ -1698,6 +1972,24 @@ class SenseHUD:
                 action, payload = data
                 self.lbl_partial.configure(text=f"Vừa nhận: {str(payload)[:48]}", fg="#94a3b8")
                 self._dispatch_high_level_action(str(action), str(payload), source_tag="Voice")
+            elif ev_type == "tray_toggle_window":
+                self._toggle_window_visibility()
+            elif ev_type == "tray_toggle_pause":
+                self._toggle_pause()
+            elif ev_type == "tray_toggle_mini_dock":
+                self._toggle_mini_dock()
+            elif ev_type == "tray_open_wizard":
+                self._open_onboarding_wizard()
+            elif ev_type == "tray_quick_calibrate":
+                self._show_from_tray()
+                self._start_head_calibration()
+            elif ev_type == "tray_toggle_simple_mode":
+                self._toggle_simple_mode()
+            elif ev_type == "tray_toggle_autostart":
+                self.var_autostart.set(not bool(self.var_autostart.get()))
+                self._on_toggle_autostart()
+            elif ev_type == "tray_exit":
+                self._on_close()
 
     def _send_text_voice(self) -> None:
         phrase = self.entry_voice.get().strip()
@@ -1768,8 +2060,13 @@ class SenseHUD:
         if update_labels:
             self._last_label_update_ts = wall_now
             pose_label = f"6-DOF ({tel.pose_solver})" if tel.pose_valid else "2D-nose"
+            src_text = (
+                translate_error_friendly(tel.source)
+                if str(tel.source).startswith("webcam-err")
+                else tel.source
+            )
             self.lbl_source.configure(
-                text=f"Nguồn: {tel.source} | Mặt: {'OK' if tel.face_detected else 'Không thấy'} | {pose_label}"
+                text=f"Nguồn: {src_text} | Mặt: {'OK' if tel.face_detected else 'Không thấy'} | {pose_label}"
             )
             q_score = getattr(tel, "quality_score", 100)
             q_hint = getattr(tel, "quality_hint", "")
@@ -2120,6 +2417,18 @@ class SenseHUD:
                     self.audio.play("monitor_warp")
                     self._log(f"Smart Monitor Warp -> Màn #{warped.index + 1} ({warped.width}x{warped.height}).")
 
+            if (
+                self.profile.accessibility.magnetic_snap_enabled
+                and not self.controller.dragging
+                and not self.controller.is_manual_override_active(wall_now)
+                and not self.controller.is_in_grace_period(wall_now)
+                and not (self.virtual_keyboard.is_visible and self.virtual_keyboard.contains_point(sx, sy))
+                and not (self.mini_dock.is_visible and self.mini_dock.contains_point(sx, sy))
+            ):
+                sx, sy, _snapped = self.target_snap.apply(sx, sy, wall_now)
+                sx = max(float(self.origin_x), min(float(self.origin_x + self.screen_w - 1), sx))
+                sy = max(float(self.origin_y), min(float(self.origin_y + self.screen_h - 1), sy))
+
             self.controller.move(sx, sy, now=wall_now)
 
         override_active = self.controller.is_manual_override_active(wall_now)
@@ -2314,6 +2623,9 @@ class SenseHUD:
         # Bọc try/except riêng từng bước để lỗi ở 1 nguồn không bao giờ làm rò rỉ handle/cửa sổ khác
         for cleanup in (
             self.controller.release_all_inputs,
+            lambda: self._wizard.close() if self._wizard is not None else None,
+            lambda: self.tray.stop() if self.tray is not None else None,
+            self.target_snap.close,
             self.radial_menu.destroy,
             self.mini_dock.destroy,
             self.virtual_keyboard.destroy,
@@ -2333,18 +2645,43 @@ class SenseHUD:
     def run(self) -> None:
         try:
             self.tracker.start()
+            if self._enable_tray and IS_WINDOWS:
+                self.tray = WindowsSystemTray(
+                    tooltip="SENSE v5.0 — Điều khiển không chạm",
+                    on_toggle_window=lambda: self._enqueue_ui("tray_toggle_window", None),
+                    on_toggle_pause=lambda: self._enqueue_ui("tray_toggle_pause", None),
+                    on_toggle_mini_dock=lambda: self._enqueue_ui("tray_toggle_mini_dock", None),
+                    on_open_wizard=lambda: self._enqueue_ui("tray_open_wizard", None),
+                    on_quick_calibrate=lambda: self._enqueue_ui("tray_quick_calibrate", None),
+                    on_toggle_simple_mode=lambda: self._enqueue_ui("tray_toggle_simple_mode", None),
+                    on_toggle_autostart=lambda: self._enqueue_ui("tray_toggle_autostart", None),
+                    on_exit=lambda: self._enqueue_ui("tray_exit", None),
+                    state_provider=lambda: {
+                        "window_visible": self._window_visible,
+                        "paused": self.controller.paused,
+                        "mini_dock": self.mini_dock.is_visible,
+                        "simple_mode": self.profile.accessibility.simple_mode,
+                        "autostart": self.profile.accessibility.autostart_windows,
+                    },
+                )
+                self.tray.start()
             if self.profile.voice.enabled:
                 self.voice.start()
                 self.lbl_voice.configure(text=f"Giọng nói: {self.voice.status_message}")
             else:
                 self.lbl_voice.configure(text="Giọng nói: Đã tắt trong profile")
+            if self._start_in_tray and self.tray is not None and self.tray.is_running:
+                self._window_visible = False
+                self.root.withdraw()
+            if self._show_wizard_on_start:
+                self.root.after(250, self._open_onboarding_wizard)
             ov_status = (
                 "Click-through Win32 sẵn sàng"
                 if self.overlay.is_click_through_active()
                 else ("Đã tắt" if not self.profile.overlay.enabled else "Bật (không phải Win32)")
             )
             self._log(
-                f"SENSE v4.5 sẵn sàng! Overlay: {ov_status}. F8: Tạm dừng | F9 / Góc trên-trái: Menu nhanh 2.0."
+                f"SENSE v5.0 sẵn sàng! Overlay: {ov_status}. F8: Tạm dừng | F9 / Góc trên-trái: Menu nhanh 2.0."
             )
             self._tick()
             self.root.mainloop()

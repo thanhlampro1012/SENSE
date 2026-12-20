@@ -128,7 +128,14 @@
         "close_tab"
       ]
     },
-    "radial_custom_pages": {}
+    "radial_custom_pages": {},
+    "magnetic_snap_enabled": true,
+    "magnetic_snap_strength": 0.45,
+    "magnetic_snap_radius_px": 34.0,
+    "simple_mode": false,
+    "onboarding_completed": false,
+    "minimize_to_tray": true,
+    "autostart_windows": false
   },
   "voice": {
     "enabled": true,
@@ -139,6 +146,7 @@
     "whisper_device": "cpu",
     "whisper_compute_type": "int8",
     "sample_rate": 16000,
+    "microphone_index": -1,
     "vad_energy_threshold": 0.015,
     "vad_silence_sec": 0.75,
     "vad_max_phrase_sec": 8.0,

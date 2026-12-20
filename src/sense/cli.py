@@ -1,4 +1,4 @@
-"""Điểm khởi chạy CLI cho SENSE v4.5 — UTF-8, --doctor, Steering Law, Voice Eval, Telemetry Replay & CHI Stats 2.0."""
+"""Điểm khởi chạy CLI cho SENSE v5.0 — End-User Edition (MSAA Snap, Tray, Wizard, Device Discovery, Auto-Recovery & CHI Stats 2.0)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,13 @@ import sys
 from typing import Dict, List, Optional
 
 from .config import SenseProfile, apply_profile_preset, default_profile_path, list_user_profiles
+from .device_manager import (
+    list_cameras,
+    list_microphones,
+    load_profile_with_recovery,
+    translate_error_friendly,
+    write_crash_report,
+)
 from .doctor import doctor_summary_dict, format_doctor_report, run_doctor
 from .fitts_benchmark import (
     FittsBenchmarkApp,
@@ -39,7 +46,7 @@ from .voice_eval import format_voice_eval_report, run_voice_evaluation
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sense",
-        description="SENSE v4.5 — Điều khiển máy tính Windows không chạm & NCKH HCI (Switch-Scanning, Full-VN Keyboard, Per-App Rules, Voice 4.0, Steering Law & CHI Stats 2.0)",
+        description="SENSE v5.0 — Điều khiển máy tính Windows không chạm cho người dùng cuối & NCKH HCI (MSAA Magnetic Snap, System Tray, Onboarding Wizard, Device Discovery, Switch-Scanning & Voice 4.0)",
     )
     parser.add_argument(
         "--doctor",
@@ -122,6 +129,43 @@ def build_parser() -> argparse.ArgumentParser:
         "--switch-scan",
         action="store_true",
         help="Bật sẵn chế độ Quét Công Tắc hàng–cột (Switch-Scanning Mode) cho trợ năng vận động nặng.",
+    )
+    parser.add_argument(
+        "--tray",
+        action="store_true",
+        help="Khởi chạy ẩn xuống khay hệ thống Windows (System Tray).",
+    )
+    ui_mode_group = parser.add_mutually_exclusive_group()
+    ui_mode_group.add_argument(
+        "--simple",
+        action="store_true",
+        help="Mở giao diện Chế độ Đơn giản gọn gàng cho người dùng phổ thông.",
+    )
+    ui_mode_group.add_argument(
+        "--advanced",
+        action="store_true",
+        help="Mở giao diện Chế độ Nâng cao đầy đủ thông số kỹ thuật.",
+    )
+    wiz_group = parser.add_mutually_exclusive_group()
+    wiz_group.add_argument(
+        "--wizard",
+        action="store_true",
+        help="Mở trình hướng dẫn thiết lập lần đầu (Onboarding Wizard 4 bước).",
+    )
+    wiz_group.add_argument(
+        "--no-wizard",
+        action="store_true",
+        help="Không tự mở hướng dẫn thiết lập lần đầu.",
+    )
+    parser.add_argument(
+        "--no-snap",
+        action="store_true",
+        help="Tắt lực hút mục tiêu thông minh Windows MSAA (Magnetic Target Snapping).",
+    )
+    parser.add_argument(
+        "--list-devices",
+        action="store_true",
+        help="Liệt kê danh sách Camera & Microphone khả dụng trên máy (hỗ trợ --json).",
     )
     parser.add_argument(
         "--record-session",
@@ -481,6 +525,24 @@ def main(argv: list[str] | None = None) -> int:
         ).run()
         return 0
 
+    if args.list_devices:
+        cams = list_cameras(probe_cv2=False)
+        mics = list_microphones()
+        if args.json:
+            payload = {
+                "cameras": [{"index": d.index, "name": d.name, "available": d.available} for d in cams],
+                "microphones": [{"index": d.index, "name": d.name, "available": d.available} for d in mics],
+            }
+            _safe_print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            _safe_print("=== Camera ===")
+            for d in cams:
+                _safe_print(f"  [{d.index}] {d.name} ({'sẵn sàng' if d.available else 'chưa cài cv2'})")
+            _safe_print("=== Microphone ===")
+            for d in mics:
+                _safe_print(f"  [{d.index}] {d.name}")
+        return 0
+
     if args.doctor:
         # Tôn trọng --profile, default_profile_path(), --camera và --vosk-model trong --doctor
         if args.profile is not None:
@@ -552,15 +614,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     profile_path = args.profile if args.profile is not None else default_profile_path()
-    if args.profile is not None and not profile_path.is_file():
-        _safe_print(f"[Lỗi] Không tìm thấy file profile: {profile_path}", err=True)
-        return 2
-
-    try:
-        profile = SenseProfile.from_json(profile_path) if profile_path.is_file() else SenseProfile().validate()
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        _safe_print(f"[Lỗi] File profile không hợp lệ '{profile_path}': {exc}", err=True)
-        return 2
+    if args.profile is not None:
+        if not profile_path.is_file():
+            _safe_print(f"[Lỗi] Không tìm thấy file profile: {profile_path}", err=True)
+            return 2
+        try:
+            profile = SenseProfile.from_json(profile_path)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            _safe_print(f"[Lỗi] File profile không hợp lệ '{profile_path}': {exc}", err=True)
+            return 2
+    else:
+        profile, recovery_msg = load_profile_with_recovery(profile_path)
+        if recovery_msg:
+            _safe_print(f"[Khôi phục] {recovery_msg}", err=True)
 
     if args.preset:
         apply_profile_preset(profile, args.preset)
@@ -584,7 +650,21 @@ def main(argv: list[str] | None = None) -> int:
         profile.accessibility.mini_dock_enabled = True
     if args.switch_scan:
         profile.accessibility.switch_scan_enabled = True
+    if args.simple:
+        profile.accessibility.simple_mode = True
+    elif args.advanced:
+        profile.accessibility.simple_mode = False
+    if args.no_snap:
+        profile.accessibility.magnetic_snap_enabled = False
     profile.validate()
+
+    show_wizard = bool(args.wizard) or (
+        not args.no_wizard
+        and not args.demo
+        and not args.tray
+        and args.replay_session is None
+        and not profile.accessibility.onboarding_completed
+    )
 
     if args.live:
         dry_run = False
@@ -625,12 +705,17 @@ def main(argv: list[str] | None = None) -> int:
             profile_path=profile_path,
             enable_overlay=profile.overlay.enabled,
             telemetry_recorder=recorder,
+            start_in_tray=bool(args.tray),
+            show_wizard_on_start=show_wizard,
         )
         hud.run()
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
-        _safe_print(f"[Lỗi khởi chạy SENSE]: {exc}", err=True)
+        crash_file = write_crash_report(exc, context="cli.main")
+        _safe_print(f"[Lỗi khởi chạy SENSE]: {translate_error_friendly(str(exc))}", err=True)
+        if crash_file is not None:
+            _safe_print(f"[Nhật ký lỗi]: {crash_file}", err=True)
         return 1
     finally:
         # Bảo vệ chống kẹt nút chuột trái tuyệt đối kể cả khi Ctrl+C hoặc lỗi ngoại lệ

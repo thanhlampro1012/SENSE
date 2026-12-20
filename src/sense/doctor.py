@@ -248,7 +248,38 @@ def run_doctor(profile: Optional[SenseProfile] = None, probe_hardware: bool = Tr
                 )
             )
 
-    # 8. Quyền ghi Profile
+    # 8. Trợ năng Windows v5.0: MSAA Target Snapping & System Tray / Microphones
+    if IS_WINDOWS:
+        try:
+            oleacc_ok = hasattr(ctypes.windll.oleacc, "AccessibleObjectFromPoint")
+        except Exception:
+            oleacc_ok = False
+        checks.append(
+            DoctorCheckItem(
+                name="Hút mục tiêu MSAA (Target Snap)",
+                status="PASS" if oleacc_ok else "WARN",
+                detail="oleacc.AccessibleObjectFromPoint sẵn sàng" if oleacc_ok else "Không nạp được oleacc.dll",
+            )
+        )
+        try:
+            tray_ok = hasattr(ctypes.windll.shell32, "Shell_NotifyIconW")
+        except Exception:
+            tray_ok = False
+        try:
+            from .device_manager import list_microphones
+
+            mic_count = max(0, len(list_microphones()) - 1)
+        except Exception:
+            mic_count = 0
+        checks.append(
+            DoctorCheckItem(
+                name="Khay hệ thống & Micro (winmm)",
+                status="PASS" if tray_ok else "WARN",
+                detail=f"Shell_NotifyIconW={'OK' if tray_ok else 'thiếu'} | Phát hiện {mic_count} micro phần cứng",
+            )
+        )
+
+    # 9. Quyền ghi Profile
     u_dir = user_profiles_dir()
     u_ok = _probe_profile_writable(u_dir)
     d_path = default_profile_path()

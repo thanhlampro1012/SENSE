@@ -1,8 +1,18 @@
-# SENSE v4.5 — Multimodal Hands-Free Windows Accessibility & HCI Research System
+# SENSE v5.0 — Multimodal Hands-Free Windows Accessibility & HCI Research System
 
-Hệ thống điều khiển máy tính Windows không chạm toàn diện dành cho hỗ trợ người khuyết tật vận động (Accessibility / ALS / Dwell-only / Switch-Scanning) và nghiên cứu khoa học HCI chuẩn bài báo CHI/ASSETS/TOCHI: kết hợp **6-DOF Analytical Huber-PnP + Neutral Iris & Auto-Recenter**, **Đa màn hình thực tọa độ âm & Smart Monitor Warp**, **Switch-Scanning Hàng–Cột / Bàn phím ảo Tiếng Việt 100% dấu (tổ hợp 5 thanh + bỏ dấu) / Radial 2.0 (6 trang ngữ cảnh kể cả Media & Spreadsheet) / Per-App Auto-Rules / Action Macros**, **Vietnamese Voice 4.0 (ITN 4.0 + Offline Eval WER/CER/F1)**, **Accot-Zhai Steering Law**, **CHI Stats 2.0 (Kendall's W, Cliff's δ, Bootstrap CI95, TOST, APA 7th, OLS 95% CI hourglass)** và **Deterministic Telemetry Recorder & Replay**.
+[![CI](https://github.com/thanhlampro1012/SENSE/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhlampro1012/SENSE/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## Điểm nổi bật (v4.5.0 — Wave 4 Complete)
+Hệ thống điều khiển máy tính Windows không chạm toàn diện dành cho **người dùng cuối & hỗ trợ người khuyết tật vận động** (Accessibility / ALS / Dwell-only / Switch-Scanning) đồng thời phục vụ nghiên cứu khoa học HCI chuẩn bài báo CHI/ASSETS/TOCHI: kết hợp **Windows MSAA Magnetic Target Snapping**, **System Tray chạy nền & Auto-start**, **Onboarding Wizard 4 bước & Chế độ Đơn giản/Nâng cao**, **Chọn Camera/Micro thật & Auto-Recovery**, **6-DOF Analytical Huber-PnP**, **Bàn phím ảo Tiếng Việt 100% dấu**, **Voice 4.0 (ITN 4.0)**, **Accot-Zhai Steering Law**, và **CHI Stats 2.0**.
+
+## Điểm nổi bật mới (v5.0.0 — End-User Edition)
+- **Hút mục tiêu thông minh (`target_snap.py`):** Truy vấn bounding box control tương tác Windows qua **MSAA (`oleacc.AccessibleObjectFromPoint`)** thuần ctypes (0 dependency mới), hút nhẹ con trỏ về tâm nút bấm/tab/ô nhập liệu khi di chuyển chậm, tự bỏ qua cửa sổ SENSE và khi lướt nhanh.
+- **Khay hệ thống & Tự khởi động (`system_tray.py`):** Thu gọn SENSE chạy nền trên **System Tray (`Shell_NotifyIconW`)** với menu chuột phải tiếng Việt, thông báo balloon, và tùy chọn tự khởi động cùng Windows (`HKCU\...\Run`).
+- **Onboarding Wizard 4 bước & Chế độ Đơn giản/Nâng cao (`onboarding.py`, `hud.py`):** Hướng dẫn chọn nhu cầu (preset), webcam/micro, hiệu chuẩn và tùy chọn an toàn ngay lần mở đầu; chuyển đổi 1 chạm giữa giao diện Đơn giản và Nâng cao.
+- **Quản lý Thiết bị, Dịch lỗi thân thiện & Auto-Recovery (`device_manager.py`):** Dò danh sách micro thật qua `winmm.dll`, chọn Camera/Micro ngay trên UI (`--list-devices`), dịch mã lỗi kỹ thuật sang tiếng Việt dễ hiểu, tự ghi crash log (xoay vòng 512 KB) và tự khôi phục profile hỏng từ bản `.bak`.
+- **Đóng gói Windows 1 chạm (`packaging/`):** Kèm `packaging/sense.spec`, `packaging/build_windows.ps1` (PyInstaller) và `packaging/sense_installer.iss` (Inno Setup).
+
+## Nền tảng cốt lõi (v4.5.0 → v5.0.0)
 - **Thị giác & Lọc tín hiệu (`head_pose.py`, `vision_tracker.py`, `filters.py`, `gestures.py`, `calibration.py`):**
   - **Analytical 2N×6 SO(3) Huber-IRLS PnP** trên 10 mốc hộp sọ cứng (loại bỏ hoàn toàn nhảy bậc tại MAR=0.35 và CPU spike), fallback `SQPNP -> ITERATIVE`, và **Điểm chất lượng tín hiệu & hiệu chuẩn (0–100)**.
   - **MediaPipe Tasks `FaceLandmarker` (`RunningMode.VIDEO`)** giảm 2–3× CPU + ưu tiên Windows `CAP_DSHOW` + tự kết nối lại trên cả `webcam-err:*`.
@@ -13,8 +23,8 @@ Hệ thống điều khiển máy tính Windows không chạm toàn diện dành
   - **Radial Menu 2.0**: điều khiển góc đầu tương đối không kẹp biên (với tới đủ 8/8 ô ngay cả từ góc `top_left`), tia laser chỉ hướng, đa trang **Context-Aware** tự đổi theo app đang focus (Web/Soạn thảo/Cửa sổ), phím tắt `F9` toàn cục.
   - **Floating Mini-Dock (`WS_EX_NOACTIVATE`)** + **Bàn phím ảo nội bộ tiếng Việt** (miễn nhiễm 100% Windows UIPI, hỗ trợ Dwell hover) + **Kính lúp Ngắm tinh GDI 2.5x** (`WDA_EXCLUDEFROMCAPTURE`, tâm ngắm động tại mép màn hình).
   - **Âm báo Earcons sóng sin mềm (In-Memory WAV)**, **Giám sát Sức khỏe Cổ & Mắt (`wellness.py`, 20-20-20)**, Overlay tự lật badge khỏi Taskbar, **Multi-Profile `%APPDATA%`** + sao lưu/hoàn tác hiệu chuẩn `.bak`.
-- **Vietnamese Voice 3.0 & DSP 48kHz (`voice_engine.py`):**
-  - **Vietnamese ITN 3.0** thuần Python: số phức hợp (`120`, `250.000đ`, `1.500.000`, `1995`, `2005`), thập phân bảo toàn số 0 (`3,05`), ngày/giờ (`15/03/2026`, `8:30`, `6:50`), nhiệt độ (`37,5°C`), Email/URL (`https://google.com`, `((a))`), không phá vần khép (`hoàn tác, quý khách`) và giữ nguyên văn Macro.
+- **Vietnamese Voice 4.0 & DSP 48kHz (`voice_engine.py`, `voice_eval.py`):**
+  - **Vietnamese ITN 4.0** thuần Python: chặn nhầm `"mười năm"`→`"15"`, hỗ trợ số phức hợp (`120`, `250.000đ`, `1.500.000`, `1995`, `2005`), số âm (`-5°C`, `-12,5`), phân số (`3/4`), thập phân bảo toàn số 0 (`3,05`), chuỗi số điện thoại (`0912345678`), ngày/giờ (`15/03/2026`, `8:30`), Email/URL, từ điển `custom_aliases`, `code_symbols_enabled`, và bộ đánh giá offline (`WER`/`CER`/`ITN`/`Command F1`).
   - **Shadow Dictation Buffer & Tự sửa bằng giọng nói**: `"sửa X thành Y"`, `"xóa hai câu"`, `"viết hoa từ cuối"`, `"chọn từ cuối"`, **Hybrid Command-in-Dictation** (`"lệnh nhấp trái"`), rollback đồng bộ khi OS pause/UIPI.
   - **DSP 48kHz chuẩn xác**: bộ lọc FIR Blackman-sinc 31-tap, ZCR chuẩn hóa theo Hz (`1400..4800 Hz`), triệt tiêu đoạn nhiễu quạt phẳng, lọc `[unk]` Vosk không block UI & lọc hallucination Faster-Whisper.
 - **Bộ Nghiên cứu CHI/TOCHI ISO 9241-9, MacKenzie 2001 & NASA-TLX/SUS (`fitts_benchmark.py`, `survey.py`, `cli.py`):**
@@ -66,4 +76,23 @@ python -m sense --replay-session results\demo.jsonl --switch-scan
 python -m unittest discover -s tests -v
 ```
 
+### 4. Đóng gói Windows `.exe` / Bộ cài Installer & Giấy phép
+```powershell
+# Đóng gói tệp chạy độc lập dist\SENSE\SENSE.exe (cần cài pyinstaller)
+python -m pip install pyinstaller
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+# Sau đó mở packaging\sense_installer.iss bằng Inno Setup để tạo SENSE-Setup-5.0.0.exe
+```
+
+Liệt kê nhanh Camera/Micro thật hoặc chạy ẩn xuống khay hệ thống:
+```powershell
+$env:PYTHONPATH = "src"
+python -m sense --list-devices
+python -m sense --tray --simple
+python -m sense --demo --wizard
+```
+
 Xem chi tiết kiến trúc kỹ thuật & quy trình thực nghiệm tại [`docs/PRD_AND_ARCHITECTURE.md`](docs/PRD_AND_ARCHITECTURE.md).
+
+## Giấy phép
+Phát hành theo giấy phép **MIT License** — xem chi tiết tại [`LICENSE`](LICENSE).

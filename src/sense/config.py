@@ -234,6 +234,13 @@ class AccessibilityConfig:
         default_factory=lambda: {"copy_all": ["select_all", "copy"], "save_close": ["save", "close_tab"]}
     )
     radial_custom_pages: Dict[str, List[Dict[str, str]]] = field(default_factory=dict)
+    magnetic_snap_enabled: bool = True
+    magnetic_snap_strength: float = 0.45
+    magnetic_snap_radius_px: float = 34.0
+    simple_mode: bool = False
+    onboarding_completed: bool = False
+    minimize_to_tray: bool = True
+    autostart_windows: bool = False
 
 
 def default_voice_commands() -> Dict[str, List[str]]:
@@ -320,6 +327,7 @@ class VoiceConfig:
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
     sample_rate: int = 16000
+    microphone_index: int = -1
     vad_energy_threshold: float = 0.015
     vad_silence_sec: float = 0.75
     vad_max_phrase_sec: float = 8.0
@@ -590,6 +598,17 @@ class SenseProfile:
                 if valid_items:
                     clean_pages[str(page_name).strip()] = valid_items
         self.accessibility.radial_custom_pages = clean_pages
+        self.accessibility.magnetic_snap_enabled = _parse_bool(self.accessibility.magnetic_snap_enabled, True)
+        self.accessibility.magnetic_snap_strength = _clamp_float(
+            self.accessibility.magnetic_snap_strength, 0.0, 0.85, 0.45
+        )
+        self.accessibility.magnetic_snap_radius_px = _clamp_float(
+            self.accessibility.magnetic_snap_radius_px, 10.0, 80.0, 34.0
+        )
+        self.accessibility.simple_mode = _parse_bool(self.accessibility.simple_mode, False)
+        self.accessibility.onboarding_completed = _parse_bool(self.accessibility.onboarding_completed, False)
+        self.accessibility.minimize_to_tray = _parse_bool(self.accessibility.minimize_to_tray, True)
+        self.accessibility.autostart_windows = _parse_bool(self.accessibility.autostart_windows, False)
 
         # Voice
         self.voice.enabled = _parse_bool(self.voice.enabled, True)
@@ -605,6 +624,7 @@ class SenseProfile:
             self.voice.whisper_compute_type = "int8"
 
         self.voice.sample_rate = _clamp_int(self.voice.sample_rate, 8000, 48000, 16000)
+        self.voice.microphone_index = _clamp_int(self.voice.microphone_index, -1, 64, -1)
         self.voice.vad_energy_threshold = _clamp_float(self.voice.vad_energy_threshold, 0.001, 0.5, 0.015)
         self.voice.vad_silence_sec = _clamp_float(self.voice.vad_silence_sec, 0.15, 5.0, 0.75)
         self.voice.vad_max_phrase_sec = _clamp_float(self.voice.vad_max_phrase_sec, 1.0, 30.0, 8.0)

@@ -1,3 +1,3 @@
-"""SENSE v4.5 — Hệ thống điều khiển máy tính không chạm & Nghiên cứu HCI (Switch-Scanning, Full-VN Keyboard, Per-App Rules, Voice 4.0, Steering Law, CHI Stats 2.0)."""
+"""SENSE v5.0 — Hệ thống điều khiển máy tính không chạm cho người dùng cuối & Nghiên cứu HCI (MSAA Magnetic Snap, System Tray, Onboarding Wizard, Device Discovery, Switch-Scanning, Voice 4.0)."""
 
-__version__ = "4.5.0"
+__version__ = "5.0.0"

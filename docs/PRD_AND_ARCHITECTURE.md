@@ -1,7 +1,7 @@
-# PRD & Kiến trúc Kỹ thuật — SENSE v4.5 (Multimodal HCI & Accessibility)
+# PRD & Kiến trúc Kỹ thuật — SENSE v5.0 (End-User Edition & Multimodal HCI)
 
 ## 1. Bài toán thực tế & Kiến trúc Đa phương thức (Sensor Fusion)
-Eye Tracking đơn thuần qua webcam phổ thông có sai số thực tế khoảng **3°–5°** (~3–6 cm trên màn hình 24 inch) do ánh sáng, kính cận và chuyển động đầu. `SENSE v4.5` kết hợp đa phương thức bền vững cho cả **sử dụng trợ năng toàn thời gian trên Windows** (hỗ trợ cả người khuyết tật vận động nặng qua Switch-Scanning) lẫn **nghiên cứu khoa học HCI chuẩn CHI / ASSETS / TOCHI**:
+Eye Tracking đơn thuần qua webcam phổ thông có sai số thực tế khoảng **3°–5°** (~3–6 cm trên màn hình 24 inch) do ánh sáng, kính cận và chuyển động đầu. `SENSE v5.0` kết hợp đa phương thức bền vững cho cả **người dùng cuối Windows** (cài dùng ngay, chạy nền khay hệ thống, hút mục tiêu thông minh) lẫn **nghiên cứu khoa học HCI chuẩn CHI / ASSETS / TOCHI**:
 
 1. **6-DOF Analytical Huber-PnP + Neutral Iris & Auto-Recenter (`head_pose.py`, `vision_tracker.py`, `gestures.py`):** Phân rã `Ry @ Rx @ Rz`, Jacobian giải tích SO(3) 2N×6 + Huber IRLS liên tục (<0.3ms/frame, mất nhảy bậc khi nói), MediaPipe Tasks `VIDEO` mode + `CAP_DSHOW`, Neutral Iris + Blink-Freeze + Roll-Invariant Iris, Smart Auto-Recenter và Điểm chất lượng tín hiệu (0–100).
 2. **One-Euro 2D Bất biến FPS + Edge-Relaxed Deadzone + Smooth Sniper (`filters.py`):** Đạo hàm theo mẫu thô, co deadzone về `0px` sát mép/góc, 2-Frame Consistency Spike Gate, xả mượt chống teleport khi thoát Sniper Mode.
@@ -12,6 +12,11 @@ Eye Tracking đơn thuần qua webcam phổ thông có sai số thực tế kho�
 4. **Offline Vietnamese Voice 4.0 & Eval Harness (`voice_engine.py`, `voice_eval.py`):** Blackman-sinc FIR 31-tap 48kHz→16kHz, ZCR theo Hz kết hợp CV năng lượng chống nuốt câu đọc đều có AGC, Vosk non-blocking Grammar rebuild + lọc `[unk]`, lọc hallucination Faster-Whisper, **Vietnamese ITN 4.0** (chặn nhầm `"mười năm"`→`15`, số âm, phân số, chuỗi số điện thoại, từ điển `custom_aliases`, `code_symbols_enabled`), **Shadow Dictation Buffer bảo toàn ranh giới chunk** & bộ đánh giá offline (`WER`, `CER`, `ITN`, `Command F1`).
 5. **Bộ Thực nghiệm Chuẩn CHI/TOCHI 2.0 (`fitts_benchmark.py`, `steering_benchmark.py`, `survey.py`, `telemetry_replay.py`, `cli.py`):** ISO 9241-9 đa phiên (`session`), MacKenzie (2001), **Accot-Zhai Steering Law (1997)**, **Kendall's W**, **Cliff's δ**, **Bootstrap 95% CI**, **TOST Equivalence**, **APA 7th summary**, **OLS 95% CI hourglass band** trong HTML report, đồng bộ ẩn danh IRB giữa Fitts CSV & NASA-TLX/SUS CSV, và **Deterministic Telemetry Recorder & Replay**.
 6. **Trợ năng Nâng cao v4.5 (`switch_scanner.py`, `virtual_keyboard.py`, `mini_dock.py`, `radial_menu.py`, `os_controller.py`):** Quét công tắc hàng–cột (`RowColumnScanner`), **Bàn phím ảo Tiếng Việt 100% dấu** (`compose_vietnamese_tone` 12 nguyên âm × thường/HOA × 5 thanh + bỏ dấu), Radial 2.0 mở rộng trang `spreadsheet` & `media`, `format_tk_geometry` an toàn tọa độ âm đa màn hình, phím Media + `backspace_many` batch + **Action Macro Engine**, và **Per-App Auto-Rules**.
+7. **Sản phẩm hóa Người dùng cuối v5.0 (`target_snap.py`, `system_tray.py`, `device_manager.py`, `onboarding.py`, `packaging/`):**
+   - **MSAA Magnetic Target Snapping** (`oleacc.AccessibleObjectFromPoint` thuần Win32 ctypes, hỗ trợ ABI x64/x86, bỏ qua PID của SENSE và khi lướt nhanh).
+   - **Windows System Tray** (`Shell_NotifyIconW` trên thread riêng + menu chuột phải tiếng Việt + Auto-start `HKCU\...\Run`).
+   - **Device Discovery, Friendly Errors, Crash Log & Profile Auto-Recovery** (`winmm.dll`, xoay vòng log 512 KB, tự khôi phục `.bak`).
+   - **Onboarding Wizard 4 bước & Chế độ Đơn giản/Nâng cao** + script đóng gói PyInstaller & Inno Setup.
 
 ## 2. Sơ đồ luồng xử lý (`src/sense/`)
 ```text
@@ -27,7 +32,7 @@ HeadPoseMapper + Blink-Freeze Iris + Auto-Recenter (gestures.py) ──► Curso
         └──► ErgonomicWellnessMonitor (wellness.py)    ├──► FloatingMiniDock & AssistiveVirtualKeyboard (UIPI-free)
                                                        └──► AssistiveZoomLens (GDI BitBlt + WDA_EXCLUDEFROMCAPTURE)
         ▼                                                                      ▼
-VoiceListener 3.0 (voice_engine.py: ITN 3.0, Shadow Buffer, FIR 48kHz) ──► SafeOSController (os_controller.py)
+VoiceListener 4.0 (voice_engine.py: ITN 4.0, Shadow Buffer, FIR 48kHz) ──► SafeOSController (os_controller.py)
         │                                                                      ├── MonitorInfo & SmartMonitorWarper
         └──────────────────────────────────────────────────────────────────────└── AudioFeedbackPlayer (In-Memory WAV)
 ```
