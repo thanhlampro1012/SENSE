@@ -1,11 +1,17 @@
-# SENSE v5.0 — Multimodal Hands-Free Windows Accessibility & HCI Research System
+# SENSE v5.1 — Multimodal Hands-Free Windows Accessibility & HCI Research System
 
 [![CI](https://github.com/thanhlampro1012/SENSE/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhlampro1012/SENSE/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Hệ thống điều khiển máy tính Windows không chạm toàn diện dành cho **người dùng cuối & hỗ trợ người khuyết tật vận động** (Accessibility / ALS / Dwell-only / Switch-Scanning) đồng thời phục vụ nghiên cứu khoa học HCI chuẩn bài báo CHI/ASSETS/TOCHI: kết hợp **Windows MSAA Magnetic Target Snapping**, **System Tray chạy nền & Auto-start**, **Onboarding Wizard 4 bước & Chế độ Đơn giản/Nâng cao**, **Chọn Camera/Micro thật & Auto-Recovery**, **6-DOF Analytical Huber-PnP**, **Bàn phím ảo Tiếng Việt 100% dấu**, **Voice 4.0 (ITN 4.0)**, **Accot-Zhai Steering Law**, và **CHI Stats 2.0**.
 
-## Điểm nổi bật mới (v5.0.0 — End-User Edition)
+## Điểm nổi bật mới (v5.1.0 — End-User Polish & Reliability)
+- **Nối thật chọn Microphone (`device_manager.py`, `voice_engine.py`, `hud.py`):** Ánh xạ tên/chỉ số micro từ `winmm` sang đúng `device=` của `sounddevice`, `pyaudio` và `speech_recognition` (xử lý cắt tên 31 ký tự, fallback mặc định an toàn), tự khởi động lại `VoiceListener` khi đổi micro trên HUD hoặc nạp profile.
+- **Icon thương hiệu & Quản lý GDI sạch (`sense.ico`, `system_tray.py`, `hud.py`, `onboarding.py`, `packaging/`):** Icon đa kích thước `16–256px` cho cửa sổ HUD, Wizard, System Tray (`LoadImageW` + `DestroyIcon` không rò handle) và tệp cài `.exe`/Installer.
+- **Quản lý & tải Model AI ngoại tuyến (`model_manager.py`, `cli.py`):** `--list-models` và `--download-model {face_landmarker,vosk_vn_small}` thuần stdlib, tải nguyên tử `.part`, chống Zip-Slip, tự động dò trong `%APPDATA%\SENSE\models`.
+- **MSAA Snap mượt hơn (`target_snap.py`):** Bổ sung role menu/dropdown (`57`, `58`), hysteresis giữ mục tiêu ở mép nút, và ghim êm tâm nút (`<1.5px`) khử micro-jitter.
+
+## Điểm nổi bật (v5.0.0 — End-User Edition)
 - **Hút mục tiêu thông minh (`target_snap.py`):** Truy vấn bounding box control tương tác Windows qua **MSAA (`oleacc.AccessibleObjectFromPoint`)** thuần ctypes (0 dependency mới), hút nhẹ con trỏ về tâm nút bấm/tab/ô nhập liệu khi di chuyển chậm, tự bỏ qua cửa sổ SENSE và khi lướt nhanh.
 - **Khay hệ thống & Tự khởi động (`system_tray.py`):** Thu gọn SENSE chạy nền trên **System Tray (`Shell_NotifyIconW`)** với menu chuột phải tiếng Việt, thông báo balloon, và tùy chọn tự khởi động cùng Windows (`HKCU\...\Run`).
 - **Onboarding Wizard 4 bước & Chế độ Đơn giản/Nâng cao (`onboarding.py`, `hud.py`):** Hướng dẫn chọn nhu cầu (preset), webcam/micro, hiệu chuẩn và tùy chọn an toàn ngay lần mở đầu; chuyển đổi 1 chạm giữa giao diện Đơn giản và Nâng cao.
@@ -81,13 +87,15 @@ python -m unittest discover -s tests -v
 # Đóng gói tệp chạy độc lập dist\SENSE\SENSE.exe (cần cài pyinstaller)
 python -m pip install pyinstaller
 powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
-# Sau đó mở packaging\sense_installer.iss bằng Inno Setup để tạo SENSE-Setup-5.0.0.exe
+# Sau đó mở packaging\sense_installer.iss bằng Inno Setup để tạo SENSE-Setup-5.1.0.exe
 ```
 
-Liệt kê nhanh Camera/Micro thật hoặc chạy ẩn xuống khay hệ thống:
+Liệt kê nhanh Camera/Micro thật, quản lý model AI ngoại tuyến hoặc chạy ẩn xuống khay hệ thống:
 ```powershell
 $env:PYTHONPATH = "src"
 python -m sense --list-devices
+python -m sense --list-models
+python -m sense --download-model face_landmarker
 python -m sense --tray --simple
 python -m sense --demo --wizard
 ```

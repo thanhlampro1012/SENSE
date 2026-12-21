@@ -1,7 +1,7 @@
-# PRD & Kiến trúc Kỹ thuật — SENSE v5.0 (End-User Edition & Multimodal HCI)
+# PRD & Kiến trúc Kỹ thuật — SENSE v5.1 (End-User Edition & Multimodal HCI)
 
 ## 1. Bài toán thực tế & Kiến trúc Đa phương thức (Sensor Fusion)
-Eye Tracking đơn thuần qua webcam phổ thông có sai số thực tế khoảng **3°–5°** (~3–6 cm trên màn hình 24 inch) do ánh sáng, kính cận và chuyển động đầu. `SENSE v5.0` kết hợp đa phương thức bền vững cho cả **người dùng cuối Windows** (cài dùng ngay, chạy nền khay hệ thống, hút mục tiêu thông minh) lẫn **nghiên cứu khoa học HCI chuẩn CHI / ASSETS / TOCHI**:
+Eye Tracking đơn thuần qua webcam phổ thông có sai số thực tế khoảng **3°–5°** (~3–6 cm trên màn hình 24 inch) do ánh sáng, kính cận và chuyển động đầu. `SENSE v5.1` kết hợp đa phương thức bền vững cho cả **người dùng cuối Windows** (cài dùng ngay, chạy nền khay hệ thống, hút mục tiêu thông minh) lẫn **nghiên cứu khoa học HCI chuẩn CHI / ASSETS / TOCHI**:
 
 1. **6-DOF Analytical Huber-PnP + Neutral Iris & Auto-Recenter (`head_pose.py`, `vision_tracker.py`, `gestures.py`):** Phân rã `Ry @ Rx @ Rz`, Jacobian giải tích SO(3) 2N×6 + Huber IRLS liên tục (<0.3ms/frame, mất nhảy bậc khi nói), MediaPipe Tasks `VIDEO` mode + `CAP_DSHOW`, Neutral Iris + Blink-Freeze + Roll-Invariant Iris, Smart Auto-Recenter và Điểm chất lượng tín hiệu (0–100).
 2. **One-Euro 2D Bất biến FPS + Edge-Relaxed Deadzone + Smooth Sniper (`filters.py`):** Đạo hàm theo mẫu thô, co deadzone về `0px` sát mép/góc, 2-Frame Consistency Spike Gate, xả mượt chống teleport khi thoát Sniper Mode.
@@ -17,6 +17,11 @@ Eye Tracking đơn thuần qua webcam phổ thông có sai số thực tế kho�
    - **Windows System Tray** (`Shell_NotifyIconW` trên thread riêng + menu chuột phải tiếng Việt + Auto-start `HKCU\...\Run`).
    - **Device Discovery, Friendly Errors, Crash Log & Profile Auto-Recovery** (`winmm.dll`, xoay vòng log 512 KB, tự khôi phục `.bak`).
    - **Onboarding Wizard 4 bước & Chế độ Đơn giản/Nâng cao** + script đóng gói PyInstaller & Inno Setup.
+8. **Hoàn thiện Vận hành v5.1 (`model_manager.py`, `device_manager.py`, `voice_engine.py`, `system_tray.py`, `target_snap.py`):**
+   - Ánh xạ `microphone_index` thật xuống `sounddevice`, `pyaudio`, `speech_recognition` kèm hot-restart `VoiceListener` trên HUD.
+   - Icon đa kích thước `src/sense/data/sense.ico`, giải phóng GDI handle (`DestroyIcon`), tooltip System Tray theo trạng thái động.
+   - `model_manager.py` thuần stdlib tải model AI nguyên tử (`.part`) và chặn Zip-Slip; tích hợp `--list-models` / `--download-model` & tự dò trong `models_dir()`.
+   - MSAA Snap hysteresis ở mép nút, ghim tâm khử micro-jitter, hỗ trợ thêm role `57`/`58`, và sửa UTF-8 BOM cho `packaging/build_windows.ps1`.
 
 ## 2. Sơ đồ luồng xử lý (`src/sense/`)
 ```text

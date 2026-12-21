@@ -837,6 +837,22 @@ def apply_profile_preset(
     return True
 
 
+def resolve_app_icon_path() -> Optional[Path]:
+    """Tìm tệp icon thương hiệu ``sense.ico`` (hỗ trợ cả chạy trực tiếp lẫn PyInstaller ``_MEIPASS``)."""
+    import sys
+
+    candidates: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "sense" / "data" / "sense.ico")
+    candidates.append(Path(__file__).resolve().parent / "data" / "sense.ico")
+    candidates.append(Path(__file__).resolve().parents[2] / "src" / "sense" / "data" / "sense.ico")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
 def packaged_default_profile_path() -> Optional[Path]:
     """Đường dẫn file mẫu `default_profile.json` đóng gói sẵn bên trong package `sense/data/`."""
     candidate = Path(__file__).resolve().parent / "data" / "default_profile.json"

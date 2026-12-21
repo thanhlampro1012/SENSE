@@ -1,6 +1,6 @@
-; Inno Setup Script for SENSE v5.0.0 (Windows End-User Edition)
+; Inno Setup Script for SENSE v5.1.0 (Windows End-User Edition)
 #define MyAppName "SENSE"
-#define MyAppVersion "5.0.0"
+#define MyAppVersion "5.1.0"
 #define MyAppPublisher "Phạm Thành Lâm"
 #define MyAppURL "https://github.com/thanhlampro1012/SENSE"
 #define MyAppExeName "SENSE.exe"
@@ -16,6 +16,7 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
+SetupIconFile=..\src\sense\data\sense.ico
 OutputDir=..\dist\installer
 OutputBaseFilename=SENSE-Setup-{#MyAppVersion}
 Compression=lzma

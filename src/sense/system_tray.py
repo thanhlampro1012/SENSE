@@ -41,6 +41,9 @@ _MF_SEPARATOR = 0x00000800
 _TPM_RETURNCMD = 0x0100
 _TPM_RIGHTBUTTON = 0x0002
 _IDI_APPLICATION = 32512
+_IMAGE_ICON = 1
+_LR_LOADFROMFILE = 0x0010
+_LR_DEFAULTSIZE = 0x0040
 
 _ID_TOGGLE_WINDOW = 1001
 _ID_TOGGLE_PAUSE = 1002
@@ -192,7 +195,8 @@ class WindowsSystemTray:
     def __init__(
         self,
         *,
-        tooltip: str = "SENSE v5.0",
+        tooltip: str = "SENSE v5.1",
+        icon_path: Optional[Path] = None,
         on_toggle_window: Optional[Callable[[], None]] = None,
         on_toggle_pause: Optional[Callable[[], None]] = None,
         on_toggle_mini_dock: Optional[Callable[[], None]] = None,
@@ -204,6 +208,13 @@ class WindowsSystemTray:
         state_provider: Optional[Callable[[], Dict[str, bool]]] = None,
     ) -> None:
         self._tooltip = format_tray_tooltip(tooltip)
+        if icon_path is None:
+            from .config import resolve_app_icon_path
+
+            self._icon_path: Optional[Path] = resolve_app_icon_path()
+        else:
+            self._icon_path = Path(icon_path)
+        self._owns_hicon = False
         self._on_toggle_window = on_toggle_window
         self._on_toggle_pause = on_toggle_pause
         self._on_toggle_mini_dock = on_toggle_mini_dock
@@ -395,7 +406,35 @@ class WindowsSystemTray:
             return
 
         self._hwnd = int(hwnd)
-        self._hicon = user32.LoadIconW(None, ctypes.cast(ctypes.c_void_p(_IDI_APPLICATION), wintypes.LPCWSTR))
+        self._hicon = None
+        self._owns_hicon = False
+        if self._icon_path is not None and self._icon_path.is_file():
+            try:
+                user32.LoadImageW.argtypes = [
+                    wintypes.HINSTANCE,
+                    wintypes.LPCWSTR,
+                    wintypes.UINT,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    wintypes.UINT,
+                ]
+                user32.LoadImageW.restype = wintypes.HANDLE
+                loaded_icon = user32.LoadImageW(
+                    None,
+                    str(self._icon_path),
+                    _IMAGE_ICON,
+                    0,
+                    0,
+                    _LR_LOADFROMFILE | _LR_DEFAULTSIZE,
+                )
+                if loaded_icon:
+                    self._hicon = int(loaded_icon)
+                    self._owns_hicon = True
+            except Exception:
+                self._hicon = None
+                self._owns_hicon = False
+        if not self._hicon:
+            self._hicon = user32.LoadIconW(None, ctypes.cast(ctypes.c_void_p(_IDI_APPLICATION), wintypes.LPCWSTR))
         nid = self._make_nid(self._hwnd, _NIF_MESSAGE | _NIF_ICON | _NIF_TIP)
         ok = bool(shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(nid)))
         self._running = ok
@@ -416,6 +455,13 @@ class WindowsSystemTray:
                 except Exception:
                     pass
                 self._hwnd = None
+        if self._owns_hicon and self._hicon:
+            try:
+                user32.DestroyIcon(self._hicon)
+            except Exception:
+                pass
+            self._hicon = None
+            self._owns_hicon = False
         try:
             user32.UnregisterClassW(self._class_name, hinst)
         except Exception:

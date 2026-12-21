@@ -7,8 +7,9 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, List, Optional, Tuple
 
-from .config import SenseProfile, apply_profile_preset
+from .config import SenseProfile, apply_profile_preset, resolve_app_icon_path
 from .device_manager import DeviceInfo, list_cameras, list_microphones
+from .model_manager import get_model_statuses
 
 WIZARD_PRESET_CARDS: List[Tuple[str, str, str]] = [
     (
@@ -71,19 +72,28 @@ class OnboardingWizardDialog:
         on_complete: Optional[Callable[[WizardState], None]] = None,
         on_start_head_calib: Optional[Callable[[], None]] = None,
         on_start_ear_calib: Optional[Callable[[], None]] = None,
+        on_close: Optional[Callable[[], None]] = None,
     ) -> None:
         self._parent = parent
         self._profile = profile
         self._on_complete = on_complete
         self._on_start_head_calib = on_start_head_calib
         self._on_start_ear_calib = on_start_ear_calib
+        self._on_close_cb = on_close
+        self._closed = False
 
         self._step = 0
         self._cameras: List[DeviceInfo] = list_cameras(probe_cv2=False)
         self._mics: List[DeviceInfo] = list_microphones()
 
         self.win = tk.Toplevel(parent)
-        self.win.title("Hướng dẫn thiết lập SENSE v5.0")
+        self.win.title("Hướng dẫn thiết lập SENSE v5.1")
+        icon_p = resolve_app_icon_path()
+        if icon_p is not None:
+            try:
+                self.win.iconbitmap(str(icon_p))
+            except Exception:
+                pass
         self.win.configure(bg="#0b1120")
         self.win.geometry("540x430")
         self.win.resizable(False, False)
@@ -265,6 +275,27 @@ class OnboardingWizardDialog:
             )
             cmb_mic.pack(fill="x", pady=(0, 14))
 
+            try:
+                statuses = get_model_statuses()
+                parts = [
+                    f"{st.spec.display_name}: {'Đã tải' if st.installed else 'Chưa tải'}"
+                    for st in statuses
+                ]
+                model_note = "Model AI offline: " + " | ".join(parts) + "\n(Tải nhanh bằng: python -m sense --download-model face_landmarker)"
+            except Exception:
+                model_note = "Có thể tải model AI offline bằng lệnh: python -m sense --list-models"
+            tk.Label(
+                self._content,
+                text=model_note,
+                bg="#0f172a",
+                fg="#7dd3fc",
+                font=("Segoe UI", 8),
+                wraplength=480,
+                justify="left",
+                padx=8,
+                pady=6,
+            ).pack(fill="x", pady=(2, 8))
+
             tk.Label(
                 self._content,
                 text="Mẹo: Đặt webcam ngang tầm mắt và đủ ánh sáng phía trước để con trỏ mượt nhất.",
@@ -373,7 +404,15 @@ class OnboardingWizardDialog:
             self._on_complete(state)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         try:
             self.win.destroy()
         except Exception:
             pass
+        if self._on_close_cb is not None:
+            try:
+                self._on_close_cb()
+            except Exception:
+                pass

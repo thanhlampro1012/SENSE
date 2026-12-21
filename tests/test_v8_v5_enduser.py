@@ -204,7 +204,7 @@ class TestV5EndUserEdition(unittest.TestCase):
         self.assertAlmostEqual(updated.filter.deadzone_px, 10.0, places=2)
 
     def test_config_v5_clamping_backward_compat_and_parity(self) -> None:
-        self.assertEqual(SENSE_VERSION, "5.0.0")
+        self.assertEqual(SENSE_VERSION, "5.1.0")
         self.assertEqual(CURRENT_SCHEMA_VERSION, "3.0")
 
         p_repo = SenseProfile.from_json(ROOT / "config" / "default_profile.json")

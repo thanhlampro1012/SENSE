@@ -247,6 +247,12 @@ def resolve_face_landmarker_model_path(explicit_path: str = "") -> Optional[Path
             Path.home() / ".sense" / "models" / "face_landmarker.task",
         ]
     )
+    try:
+        from .model_manager import models_dir
+
+        candidates.append(models_dir() / "face_landmarker.task")
+    except Exception:
+        pass
     for p in candidates:
         if p.is_file():
             return p

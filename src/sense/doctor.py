@@ -279,7 +279,28 @@ def run_doctor(profile: Optional[SenseProfile] = None, probe_hardware: bool = Tr
             )
         )
 
-    # 9. Quyền ghi Profile
+    # 9. Model AI ngoại tuyến & Icon thương hiệu
+    try:
+        from .config import resolve_app_icon_path
+        from .model_manager import get_model_statuses, models_dir
+
+        icon_ok = resolve_app_icon_path() is not None
+        m_statuses = get_model_statuses()
+        m_summary = " | ".join(
+            f"{st.spec.model_id}={'OK' if st.installed else 'thiếu'}" for st in m_statuses
+        )
+        checks.append(
+            DoctorCheckItem(
+                name="Tài nguyên Icon & Model AI offline",
+                status="PASS" if icon_ok else "WARN",
+                detail=f"icon={'OK' if icon_ok else 'thiếu'} | dir={models_dir()} | {m_summary}",
+                hint="" if all(st.installed for st in m_statuses) else "Tải model bằng: python -m sense --download-model face_landmarker (hoặc vosk_vn_small).",
+            )
+        )
+    except Exception:
+        pass
+
+    # 10. Quyền ghi Profile
     u_dir = user_profiles_dir()
     u_ok = _probe_profile_writable(u_dir)
     d_path = default_profile_path()

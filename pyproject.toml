@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "devorbit-sense"
-version = "5.0.0"
-description = "SENSE v5.0 — End-User Multimodal Hands-Free Windows Accessibility & HCI Research System (MSAA Magnetic Snap, System Tray, Onboarding Wizard, Device Discovery, Auto-Recovery, Switch-Scanning, Voice 4.0)"
+version = "5.1.0"
+description = "SENSE v5.1 — End-User Multimodal Hands-Free Windows Accessibility & HCI Research System (Mic Wiring, App Icon, Model Manager, MSAA Magnetic Snap, System Tray, Onboarding Wizard, Voice 4.0)"
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26.0"
@@ -39,4 +39,4 @@ include-package-data = true
 where = ["src"]
 
 [tool.setuptools.package-data]
-sense = ["data/*.json"]
+sense = ["data/*.json", "data/*.ico"]

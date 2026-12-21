@@ -1654,10 +1654,18 @@ def resolve_vosk_model_path(configured_path: str = "") -> Optional[Path]:
         candidates.append(Path(env_path).expanduser())
 
     project_models = Path(__file__).resolve().parents[2] / "models"
-    if project_models.is_dir():
-        for child in sorted(project_models.iterdir()):
-            if child.is_dir() and "vosk" in child.name.lower():
-                candidates.append(child)
+    model_dirs = [project_models, Path.cwd() / "models"]
+    try:
+        from .model_manager import models_dir
+
+        model_dirs.append(models_dir())
+    except Exception:
+        pass
+    for m_dir in model_dirs:
+        if m_dir.is_dir():
+            for child in sorted(m_dir.iterdir()):
+                if child.is_dir() and "vosk" in child.name.lower():
+                    candidates.append(child)
 
     for path in candidates:
         if _looks_like_vosk_model_dir(path):
@@ -1694,23 +1702,54 @@ def _iterate_audio_blocks(
     block_size: int,
     stop_event: threading.Event,
     on_block: Callable[[bytes], None],
+    microphone_index: int = -1,
 ) -> None:
-    """Thu âm PCM 16-bit mono đa nền tảng: ưu tiên sounddevice, fallback PyAudio (chống leak handle)."""
+    """Thu âm PCM 16-bit mono đa nền tảng: ưu tiên sounddevice, fallback PyAudio (hỗ trợ chọn ``microphone_index``)."""
+    from .device_manager import resolve_input_device_index
+
     if _has_module("sounddevice"):
         import sounddevice as sd  # type: ignore
 
-        with sd.RawInputStream(
-            samplerate=sample_rate,
-            blocksize=block_size,
-            dtype="int16",
-            channels=1,
-        ) as stream:
+        dev_idx: Optional[int] = None
+        if int(microphone_index) >= 0:
+            try:
+                dev_idx = resolve_input_device_index(
+                    int(microphone_index),
+                    backend="sounddevice",
+                    devices=list(sd.query_devices()),
+                )
+            except Exception:
+                dev_idx = None
+
+        stream_kwargs = {
+            "samplerate": sample_rate,
+            "blocksize": block_size,
+            "dtype": "int16",
+            "channels": 1,
+        }
+        if dev_idx is not None:
+            stream_kwargs["device"] = dev_idx
+
+        try:
+            stream_ctx = sd.RawInputStream(**stream_kwargs)
+            stream_ctx.__enter__()
+        except Exception:
+            if "device" not in stream_kwargs:
+                raise
+            # Thiết bị đã lưu không còn khả dụng -> tự fallback về micro mặc định hệ thống
+            stream_kwargs.pop("device", None)
+            stream_ctx = sd.RawInputStream(**stream_kwargs)
+            stream_ctx.__enter__()
+
+        try:
             while not stop_event.is_set():
-                data, _overflowed = stream.read(block_size)
+                data, _overflowed = stream_ctx.read(block_size)
                 if stop_event.is_set():
                     break
                 if data:
                     on_block(bytes(data))
+        finally:
+            stream_ctx.__exit__(None, None, None)
         return
 
     if _has_module("pyaudio"):
@@ -1718,14 +1757,34 @@ def _iterate_audio_blocks(
 
         pa = pyaudio.PyAudio()
         stream = None
+        dev_idx = None
+        if int(microphone_index) >= 0:
+            try:
+                pa_devs = [pa.get_device_info_by_index(i) for i in range(int(pa.get_device_count()))]
+                dev_idx = resolve_input_device_index(
+                    int(microphone_index),
+                    backend="pyaudio",
+                    devices=pa_devs,
+                )
+            except Exception:
+                dev_idx = None
         try:
-            stream = pa.open(
-                format=pyaudio.paInt16,
-                channels=1,
-                rate=sample_rate,
-                input=True,
-                frames_per_buffer=block_size,
-            )
+            open_kwargs = {
+                "format": pyaudio.paInt16,
+                "channels": 1,
+                "rate": sample_rate,
+                "input": True,
+                "frames_per_buffer": block_size,
+            }
+            if dev_idx is not None:
+                open_kwargs["input_device_index"] = dev_idx
+            try:
+                stream = pa.open(**open_kwargs)
+            except Exception:
+                if "input_device_index" not in open_kwargs:
+                    raise
+                open_kwargs.pop("input_device_index", None)
+                stream = pa.open(**open_kwargs)
             while not stop_event.is_set():
                 data = stream.read(block_size, exception_on_overflow=False)
                 if stop_event.is_set():
@@ -1899,12 +1958,15 @@ class VoskOfflineBackend(BaseSpeechBackend):
         block_size = max(1600, int(self.cfg.sample_rate * 0.25))
         aborted_by_error = False
         try:
-            _iterate_audio_blocks(
-                sample_rate=self.cfg.sample_rate,
-                block_size=block_size,
-                stop_event=stop_event,
-                on_block=lambda chunk: None if stop_event.is_set() else self.process_pcm_bytes(chunk, on_transcript, on_partial),
-            )
+            iter_kw: Dict[str, Any] = {
+                "sample_rate": self.cfg.sample_rate,
+                "block_size": block_size,
+                "stop_event": stop_event,
+                "on_block": lambda chunk: None if stop_event.is_set() else self.process_pcm_bytes(chunk, on_transcript, on_partial),
+            }
+            if int(self.cfg.microphone_index) >= 0:
+                iter_kw["microphone_index"] = int(self.cfg.microphone_index)
+            _iterate_audio_blocks(**iter_kw)
         except Exception:
             aborted_by_error = True
             raise
@@ -2047,12 +2109,15 @@ class FasterWhisperOfflineBackend(BaseSpeechBackend):
         block_size = max(480, int(self.cfg.sample_rate * 0.06))
         aborted_by_error = False
         try:
-            _iterate_audio_blocks(
-                sample_rate=self.cfg.sample_rate,
-                block_size=block_size,
-                stop_event=stop_event,
-                on_block=_on_audio,
-            )
+            iter_kw: Dict[str, Any] = {
+                "sample_rate": self.cfg.sample_rate,
+                "block_size": block_size,
+                "stop_event": stop_event,
+                "on_block": _on_audio,
+            }
+            if int(self.cfg.microphone_index) >= 0:
+                iter_kw["microphone_index"] = int(self.cfg.microphone_index)
+            _iterate_audio_blocks(**iter_kw)
         except Exception:
             aborted_by_error = True
             raise
@@ -2085,13 +2150,32 @@ class GoogleSpeechBackend(BaseSpeechBackend):
         on_status: Optional[Callable[[str], None]] = None,
     ) -> None:
         import speech_recognition as sr  # type: ignore
+        from .device_manager import resolve_input_device_index
 
         recognizer = sr.Recognizer()
         recognizer.operation_timeout = 5.0
         if on_status:
             on_status(f"Online Google STT ({self.cfg.language})")
         consecutive_errors = 0
-        with sr.Microphone() as source:
+        sr_dev_idx: Optional[int] = None
+        if int(self.cfg.microphone_index) >= 0:
+            try:
+                sr_dev_idx = resolve_input_device_index(
+                    int(self.cfg.microphone_index),
+                    backend="speech_recognition",
+                    devices=list(sr.Microphone.list_microphone_names()),
+                )
+            except Exception:
+                sr_dev_idx = None
+        try:
+            mic_ctx = sr.Microphone(device_index=sr_dev_idx) if sr_dev_idx is not None else sr.Microphone()
+            source = mic_ctx.__enter__()
+        except Exception:
+            if sr_dev_idx is None:
+                raise
+            mic_ctx = sr.Microphone()
+            source = mic_ctx.__enter__()
+        try:
             recognizer.adjust_for_ambient_noise(source, duration=0.5)
             while not stop_event.is_set():
                 try:
@@ -2113,6 +2197,8 @@ class GoogleSpeechBackend(BaseSpeechBackend):
                     if consecutive_errors >= 5:
                         break
                     stop_event.wait(0.5)
+        finally:
+            mic_ctx.__exit__(None, None, None)
 
 
 class VoiceListener:

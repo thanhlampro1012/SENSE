@@ -1,4 +1,4 @@
-"""Điểm khởi chạy CLI cho SENSE v5.0 — End-User Edition (MSAA Snap, Tray, Wizard, Device Discovery, Auto-Recovery & CHI Stats 2.0)."""
+"""Điểm khởi chạy CLI cho SENSE v5.1 — End-User Edition (Mic Wiring, App Icon, Model Manager, MSAA Snap, Tray, Wizard, Device Discovery & CHI Stats 2.0)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .device_manager import (
     write_crash_report,
 )
 from .doctor import doctor_summary_dict, format_doctor_report, run_doctor
+from .model_manager import MODEL_CATALOG, download_model, get_model_statuses, models_dir
 from .fitts_benchmark import (
     FittsBenchmarkApp,
     FittsTrial,
@@ -46,7 +47,7 @@ from .voice_eval import format_voice_eval_report, run_voice_evaluation
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sense",
-        description="SENSE v5.0 — Điều khiển máy tính Windows không chạm cho người dùng cuối & NCKH HCI (MSAA Magnetic Snap, System Tray, Onboarding Wizard, Device Discovery, Switch-Scanning & Voice 4.0)",
+        description="SENSE v5.1 — Điều khiển máy tính Windows không chạm cho người dùng cuối & NCKH HCI (Mic Wiring, App Icon, Model Manager, MSAA Snap, Tray, Wizard & Voice 4.0)",
     )
     parser.add_argument(
         "--doctor",
@@ -166,6 +167,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--list-devices",
         action="store_true",
         help="Liệt kê danh sách Camera & Microphone khả dụng trên máy (hỗ trợ --json).",
+    )
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="Liệt kê trạng thái các model AI ngoại tuyến (FaceLandmarker, Vosk VN; hỗ trợ --json).",
+    )
+    parser.add_argument(
+        "--download-model",
+        choices=sorted(MODEL_CATALOG.keys()),
+        default=None,
+        help="Tải model AI ngoại tuyến an toàn về thư mục SENSE models.",
     )
     parser.add_argument(
         "--record-session",
@@ -524,6 +536,51 @@ def main(argv: list[str] | None = None) -> int:
             session=max(1, int(args.session)),
         ).run()
         return 0
+
+    if args.list_models:
+        statuses = get_model_statuses()
+        if args.json:
+            payload = {
+                "models_dir": str(models_dir()),
+                "models": [
+                    {
+                        "id": st.spec.model_id,
+                        "name": st.spec.display_name,
+                        "installed": st.installed,
+                        "approx_mb": st.spec.approx_mb,
+                        "size_bytes": st.size_bytes,
+                        "path": str(st.path) if st.path else None,
+                    }
+                    for st in statuses
+                ],
+            }
+            _safe_print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            _safe_print(f"=== Model AI ngoại tuyến ({models_dir()}) ===")
+            for st in statuses:
+                flag = "ĐÃ TẢI" if st.installed else "CHƯA TẢI"
+                extra = f" -> {st.path}" if st.path else f" (~{st.spec.approx_mb:.1f} MB)"
+                _safe_print(f"  [{flag}] {st.spec.model_id}: {st.spec.display_name}{extra}")
+        return 0
+
+    if args.download_model:
+        _safe_print(f"Đang tải model '{args.download_model}' về {models_dir()} ...")
+        last_pct = {"val": -1}
+
+        def _prog(done: int, total: int) -> None:
+            if total > 0:
+                pct = int(done * 100 / total)
+                if pct >= last_pct["val"] + 10 or pct == 100:
+                    last_pct["val"] = pct
+                    _safe_print(f"  Tiến độ: {pct}% ({done // 1024} / {total // 1024} KB)")
+
+        try:
+            dest = download_model(args.download_model, progress_cb=_prog)
+            _safe_print(f"Hoàn tất! Model đã sẵn sàng tại: {dest}")
+            return 0
+        except Exception as exc:
+            _safe_print(f"[Lỗi tải model]: {exc}", err=True)
+            return 1
 
     if args.list_devices:
         cams = list_cameras(probe_cv2=False)

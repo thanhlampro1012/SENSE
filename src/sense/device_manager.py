@@ -16,7 +16,7 @@ from pathlib import Path
 import shutil
 import sys
 import traceback
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from .config import SenseProfile, profile_backup_path, user_profiles_dir
 
@@ -119,6 +119,71 @@ def list_cameras(max_probe: int = 4, probe_cv2: bool = False) -> List[DeviceInfo
         DeviceInfo(index=1, name="Camera 1 (Webcam rời)", kind="camera", available=has_cv2),
         DeviceInfo(index=2, name="Camera 2", kind="camera", available=has_cv2),
     ]
+
+
+def resolve_input_device_index(
+    microphone_index: int,
+    *,
+    backend: str = "sounddevice",
+    devices: Optional[Sequence[Any]] = None,
+    mic_list: Optional[Sequence[DeviceInfo]] = None,
+) -> Optional[int]:
+    """Ánh xạ ``microphone_index`` (từ ``winmm``) sang chỉ số thiết bị thực của ``sounddevice`` / ``pyaudio`` / ``speech_recognition``.
+
+    Trả về ``None`` khi dùng thiết bị mặc định hệ thống (``microphone_index < 0``) hoặc không tìm thấy danh sách.
+    """
+    if int(microphone_index) < 0:
+        return None
+    if not devices:
+        return None
+
+    mics = list(mic_list) if mic_list is not None else list_microphones()
+    target_name = ""
+    for dev in mics:
+        if dev.index == int(microphone_index) and dev.index >= 0:
+            target_name = dev.name.strip().lower()
+            break
+
+    kind = str(backend or "sounddevice").strip().lower()
+    input_entries: List[Tuple[int, str]] = []
+    for idx, entry in enumerate(devices):
+        if kind == "speech_recognition":
+            name = str(entry or "").strip()
+            if name:
+                input_entries.append((idx, name))
+        elif kind == "pyaudio":
+            if isinstance(entry, dict):
+                max_in = int(entry.get("maxInputChannels", 0) or 0)
+                dev_idx = int(entry.get("index", idx))
+                name = str(entry.get("name", "")).strip()
+                if max_in > 0:
+                    input_entries.append((dev_idx, name))
+        else:  # sounddevice
+            if isinstance(entry, dict):
+                max_in = int(entry.get("max_input_channels", 0) or 0)
+                dev_idx = int(entry.get("index", idx))
+                name = str(entry.get("name", "")).strip()
+                if max_in > 0:
+                    input_entries.append((dev_idx, name))
+
+    if not input_entries:
+        return None
+
+    if target_name:
+        # 1. Khớp chính xác (không phân biệt hoa/thường)
+        for dev_idx, name in input_entries:
+            if name.strip().lower() == target_name:
+                return dev_idx
+        # 2. Khớp prefix / substring (xử lý tên winmm.szPname bị cắt ở 31 ký tự)
+        for dev_idx, name in input_entries:
+            low_name = name.strip().lower()
+            if low_name and (low_name.startswith(target_name) or target_name.startswith(low_name) or target_name in low_name or low_name in target_name):
+                return dev_idx
+
+    # 3. Fallback theo thứ tự trong danh sách chỉ-thiết-bị-input
+    if 0 <= int(microphone_index) < len(input_entries):
+        return input_entries[int(microphone_index)][0]
+    return None
 
 
 def translate_error_friendly(raw_error: str) -> str:

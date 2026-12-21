@@ -28,6 +28,7 @@ from .config import (
     default_profile_path,
     list_profile_presets,
     list_user_profiles,
+    resolve_app_icon_path,
     restore_profile_backup,
     save_profile_backup,
 )
@@ -209,7 +210,13 @@ class SenseHUD:
         )
 
         self.root = tk.Tk()
-        self.root.title("SENSE v5.0 — Accessibility Controller HUD")
+        self.root.title("SENSE v5.1 — Accessibility Controller HUD")
+        icon_p = resolve_app_icon_path()
+        if icon_p is not None:
+            try:
+                self.root.iconbitmap(default=str(icon_p))
+            except Exception:
+                pass
         self.root.configure(bg="#0b1120")
         self.root.attributes("-topmost", True)
         self.root.protocol("WM_DELETE_WINDOW", self._on_window_close_button)
@@ -396,7 +403,7 @@ class SenseHUD:
         title_row.pack(fill="x")
         tk.Label(
             title_row,
-            text="SENSE v5.0 Accessibility HUD",
+            text="SENSE v5.1 Accessibility HUD",
             fg="#f8fafc",
             bg="#0f172a",
             font=("Segoe UI", 12, "bold"),
@@ -1097,6 +1104,16 @@ class SenseHUD:
                 dragging=self.controller.dragging,
                 vk_open=self.virtual_keyboard.is_visible,
             )
+        if getattr(self, "tray", None) is not None and self.tray.is_running:
+            if self.controller.paused:
+                state_lbl = "TẠM DỪNG"
+            elif self._away_paused:
+                state_lbl = "TẠM NGHỈ (AWAY)"
+            elif override_active:
+                state_lbl = "NHƯỜNG CHUỘT THẬT"
+            else:
+                state_lbl = "DRY-RUN" if self.controller.dry_run else "LIVE"
+            self.tray.update_tooltip(f"SENSE v5.1 — {state_lbl}")
 
     def _log(self, line: str) -> None:
         self.log_text.configure(state="normal")
@@ -1142,6 +1159,9 @@ class SenseHUD:
         self._apply_loaded_profile(loaded, f"Đã nạp profile '{loaded.profile_name}' từ {target.name}.")
 
     def _apply_loaded_profile(self, loaded: SenseProfile, log_msg: str) -> None:
+        prev_cam = self.profile.camera_index
+        prev_mic = self.profile.voice.microphone_index
+        prev_voice_enabled = self.profile.voice.enabled
         self.profile = loaded.validate()
         self.mapper.cfg = self.profile.head_mapping
         self.blink.cfg = self.profile.blink
@@ -1211,6 +1231,27 @@ class SenseHUD:
         if mic_label is not None:
             self.var_mic_device.set(mic_label)
         self._apply_simple_mode_ui()
+        if self.profile.camera_index != prev_cam and isinstance(self.tracker, WebcamFaceTracker):
+            old_tracker = self.tracker
+            new_tracker = create_tracker(
+                demo_mode=False,
+                camera_index=self.profile.camera_index,
+                mirror_camera=self.profile.head_mapping.mirror_camera,
+                target_fps=self.profile.head_mapping.target_fps,
+            )
+            try:
+                old_tracker.close()
+            except Exception:
+                pass
+            self.tracker = new_tracker
+            try:
+                self.tracker.start()
+            except Exception as exc:
+                self._log(translate_error_friendly(str(exc)))
+        if self.profile.voice.enabled != prev_voice_enabled:
+            self._sync_voice_async(self.profile.voice.enabled)
+        elif self.profile.voice.enabled and self.profile.voice.microphone_index != prev_mic:
+            self._restart_voice_async()
         self._refresh_screen_bounds(force_log=False)
         self._refresh_status_widgets()
         self.audio.play("calib_step")
@@ -1289,8 +1330,25 @@ class SenseHUD:
 
     def _on_mic_device_changed(self, _event: Any = None) -> None:
         new_idx = int(self._mic_map.get(self.var_mic_device.get(), -1))
+        if new_idx == self.profile.voice.microphone_index:
+            return
         self.profile.voice.microphone_index = new_idx
         self._log(f"Đã chọn micro: {self.var_mic_device.get()} (mã {new_idx}).")
+        if self.profile.voice.enabled:
+            self._restart_voice_async()
+
+    def _restart_voice_async(self) -> None:
+        """Khởi động lại luồng nghe VoiceListener bất đồng bộ để áp dụng ngay micro mới."""
+        self.lbl_voice.configure(text="Giọng nói: Đang chuyển micro...")
+
+        def _cycle_bg() -> None:
+            try:
+                self.voice.stop(timeout=0.8)
+            except Exception:
+                pass
+            self._enqueue_ui("voice_restart_start", None)
+
+        threading.Thread(target=_cycle_bg, daemon=True, name="sense-voice-restart").start()
 
     def _open_onboarding_wizard(self) -> None:
         self._show_from_tray()
@@ -1316,6 +1374,7 @@ class SenseHUD:
             on_complete=_on_done,
             on_start_head_calib=self._start_head_calibration,
             on_start_ear_calib=self._start_ear_calibration,
+            on_close=lambda: setattr(self, "_wizard", None),
         )
 
     def _hide_to_tray(self) -> None:
@@ -1324,7 +1383,7 @@ class SenseHUD:
             return
         self._window_visible = False
         self.root.withdraw()
-        self.tray.show_balloon("SENSE v5.0", "SENSE vẫn đang chạy nền. Nhấp đúp icon khay để mở lại.")
+        self.tray.show_balloon("SENSE v5.1", "SENSE vẫn đang chạy nền. Nhấp đúp icon khay để mở lại.")
 
     def _show_from_tray(self) -> None:
         self._window_visible = True
@@ -1990,6 +2049,11 @@ class SenseHUD:
                 self._on_toggle_autostart()
             elif ev_type == "tray_exit":
                 self._on_close()
+            elif ev_type == "voice_restart_start":
+                if self._running and self.profile.voice.enabled:
+                    self.voice.cfg = self.profile.voice
+                    self.voice.start()
+                    self.lbl_voice.configure(text=f"Giọng nói: {self.voice.status_message}")
 
     def _send_text_voice(self) -> None:
         phrase = self.entry_voice.get().strip()
@@ -2647,7 +2711,7 @@ class SenseHUD:
             self.tracker.start()
             if self._enable_tray and IS_WINDOWS:
                 self.tray = WindowsSystemTray(
-                    tooltip="SENSE v5.0 — Điều khiển không chạm",
+                    tooltip="SENSE v5.1 — Điều khiển không chạm",
                     on_toggle_window=lambda: self._enqueue_ui("tray_toggle_window", None),
                     on_toggle_pause=lambda: self._enqueue_ui("tray_toggle_pause", None),
                     on_toggle_mini_dock=lambda: self._enqueue_ui("tray_toggle_mini_dock", None),
@@ -2681,7 +2745,7 @@ class SenseHUD:
                 else ("Đã tắt" if not self.profile.overlay.enabled else "Bật (không phải Win32)")
             )
             self._log(
-                f"SENSE v5.0 sẵn sàng! Overlay: {ov_status}. F8: Tạm dừng | F9 / Góc trên-trái: Menu nhanh 2.0."
+                f"SENSE v5.1 sẵn sàng! Overlay: {ov_status}. F8: Tạm dừng | F9 / Góc trên-trái: Menu nhanh 2.0."
             )
             self._tick()
             self.root.mainloop()

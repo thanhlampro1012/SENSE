@@ -34,6 +34,8 @@ INTERACTIVE_MSAA_ROLES = frozenset(
         45,  # RADIOBUTTON
         46,  # COMBOBOX
         52,  # BUTTONDROPDOWN
+        57,  # BUTTONMENU
+        58,  # BUTTONDROPDOWNGRID
         62,  # SPLITBUTTON
     }
 )
@@ -375,7 +377,14 @@ class MagneticSnapController:
 
         if need_query:
             self._last_query_ts = now
-            self._cached_target = self.provider.target_at(x, y)
+            queried = self.provider.target_at(x, y)
+            if queried is not None:
+                self._cached_target = queried
+            elif self._cached_target is not None:
+                # Hysteresis mềm chống nhấp nháy khi người dùng hơi trượt nhẹ ở mép nút
+                dist_old = math.hypot(x - self._cached_target.center_x, y - self._cached_target.center_y)
+                if dist_old > self.max_radius_px or speed > self.max_speed_px_s * 0.5:
+                    self._cached_target = None
 
         target = self._cached_target
         if target is None:
@@ -384,8 +393,13 @@ class MagneticSnapController:
         dx = target.center_x - x
         dy = target.center_y - y
         dist = math.hypot(dx, dy)
-        if dist <= 0.0 or dist >= self.max_radius_px:
+        if dist >= self.max_radius_px:
             return x, y, None
+        # Ghim êm ngay tại tâm khi đã rất gần & di chuyển chậm để khử rung micro-jitter
+        if dist < 1.5 and speed < 35.0:
+            return target.center_x, target.center_y, target
+        if dist <= 0.0:
+            return x, y, target
 
         # Lực hút mạnh hơn khi gần tâm, giảm mượt về 0 ở rìa vùng hút
         falloff = max(0.0, 1.0 - dist / self.max_radius_px)

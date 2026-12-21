@@ -1,3 +1,3 @@
-"""SENSE v5.0 — Hệ thống điều khiển máy tính không chạm cho người dùng cuối & Nghiên cứu HCI (MSAA Magnetic Snap, System Tray, Onboarding Wizard, Device Discovery, Switch-Scanning, Voice 4.0)."""
+"""SENSE v5.1 — Hệ thống điều khiển máy tính không chạm cho người dùng cuối & Nghiên cứu HCI (Mic Wiring, App Icon, Model Manager, MSAA Magnetic Snap, System Tray, Onboarding Wizard, Voice 4.0)."""
 
-__version__ = "5.0.0"
+__version__ = "5.1.0"

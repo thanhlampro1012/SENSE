@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec file for SENSE v5.0.0 (Windows End-User Edition)."""
+"""PyInstaller spec file for SENSE v5.1.0 (Windows End-User Edition)."""
 
 from pathlib import Path
 
@@ -14,11 +14,13 @@ a = Analysis(
     binaries=[],
     datas=[
         (str(SRC / "sense" / "data" / "default_profile.json"), "sense/data"),
+        (str(SRC / "sense" / "data" / "sense.ico"), "sense/data"),
     ],
     hiddenimports=[
         "sense.target_snap",
         "sense.system_tray",
         "sense.device_manager",
+        "sense.model_manager",
         "sense.onboarding",
         "sense.switch_scanner",
         "sense.voice_eval",
@@ -48,6 +50,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
+    icon=str(SRC / "sense" / "data" / "sense.ico"),
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
