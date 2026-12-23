@@ -1,7 +1,13 @@
-"""Vòng lặp chính của SENSE: đọc camera và giọng nói, quyết định việc cần làm rồi báo lại trên cửa sổ.
+"""Giao diện Tkinter Always-on-Top Accessibility HUD cho SENSE v4.0 — DPI-Safe, WCAG AA & Trợ năng Toàn diện.
 
-Chạy khoảng 60 nhịp mỗi giây. Phần lọc con trỏ chỉ tính khi có hình mới, chữ trên màn hình đổi mười lần
-mỗi giây. Phần dựng hình nằm ở `panel.py`.
+Cải tiến Wave 3 (v4.0):
+- Nhịp xử lý ~60Hz (`after(16)`) + throttle label ~10Hz; chỉ gọi `mapper`/`smoother` khi `is_new_frame=True`.
+- Chống xung đột trạng thái toàn diện (Calibration / Pause / Away / Scroll / Radial / Override / UIPI).
+- Tích hợp trọn vẹn: Đa màn hình thực & Smart Monitor Warp, Hot-Corners & MAR Trigger, Radial Menu 2.0
+  (F9 toàn cục, Context-Aware, tia chỉ hướng, chống nhảy con trỏ hậu chọn), Floating Mini-Dock (`WS_EX_NOACTIVATE`),
+  Bàn phím ảo nội bộ miễn nhiễm UIPI, Kính lúp Ngắm tinh GDI, Sức khỏe Công thái học (Wellness) & Hoàn tác hiệu chuẩn (`.bak`).
+- Khắc phục triệt để UX/DPI: `<MouseWheel>` cho vùng cuộn HUD, `wraplength` động, focus ring đầy đủ,
+  `<Escape>` an toàn khi đang gõ ở Entry/Combobox, chuyển Preset bất đồng bộ không treo UI, teardown bền bỉ.
 """
 
 from __future__ import annotations
@@ -17,16 +23,17 @@ from typing import Any, List, Optional, Tuple
 from .audio_feedback import AudioFeedbackPlayer
 from .calibration import CalibrationPhase, EarAutoCalibrator
 from .config import (
-    PROFILE_PRESETS,
     SenseProfile,
     apply_profile_preset,
     default_profile_path,
+    list_profile_presets,
+    list_user_profiles,
     resolve_app_icon_path,
     restore_profile_backup,
     save_profile_backup,
 )
 from .filters import CursorSmoother2D
-from .device_manager import translate_error_friendly
+from .device_manager import list_cameras, list_microphones, translate_error_friendly
 from .gestures import (
     BlinkGestureDetector,
     DwellClickDetector,
@@ -35,8 +42,6 @@ from .gestures import (
     MouthGestureDetector,
     ProportionalScrollController,
 )
-from .fruit_game import FruitGame
-from .look import Nut
 from .mini_dock import FloatingMiniDock
 from .onboarding import OnboardingWizardDialog, WizardState, apply_wizard_state_to_profile
 from .os_controller import (
@@ -49,12 +54,9 @@ from .os_controller import (
     get_foreground_app_info,
 )
 from .overlay import DwellOverlayWindow
-from .panel import PanelMixin, describe_action
 from .radial_menu import RadialQuickMenu
-from . import speech
-from .speak_board import SpeakBoard
 from .switch_scanner import RowColumnScanner
-from .system_tray import WindowsSystemTray, set_autostart_enabled
+from .system_tray import WindowsSystemTray, is_autostart_enabled, set_autostart_enabled
 from .target_snap import MagneticSnapController
 from .telemetry_replay import TelemetryRecorder
 from .virtual_keyboard import AssistiveVirtualKeyboard
@@ -66,21 +68,16 @@ from .zoom_lens import AssistiveZoomLens
 MAX_LOG_LINES = 200
 
 _HOT_CORNER_LABELS = {
-    "radial_menu": "Menu tròn",
-    "scroll_mode_toggle": "Cuộn",
-    "precision_toggle": "Ngắm chậm",
-    "recenter_pose": "Lấy giữa",
-    "virtual_keyboard": "Bàn phím",
-    "monitor_warp": "Đổi màn hình",
-    "speak_board": "Nói hộ",
+    "radial_menu": "MENU NHANH",
+    "scroll_mode_toggle": "CUỘN ĐẦU",
+    "precision_toggle": "NGẮM TINH",
+    "recenter_pose": "ĐỊNH TÂM",
+    "virtual_keyboard": "PHÍM Ảo",
+    "monitor_warp": "ĐỔI MÀN",
 }
 
 
-class SenseHUD(PanelMixin):
-    # Thời gian căn chỉnh độ rộng xoay đầu: bốn hướng, mỗi hướng hai giây.
-    HEAD_CALIB_SEC = 8.0
-    HEAD_CALIB_STEPS = ("Quay sang trái", "Quay sang phải", "Ngẩng lên", "Cúi xuống")
-
+class SenseHUD:
     def __init__(
         self,
         profile: SenseProfile,
@@ -174,13 +171,6 @@ class SenseHUD(PanelMixin):
 
         self._calibrating_head = False
         self._head_calib_after_id: Optional[str] = None
-        self._calib_started = 0.0
-        self._ear_words = ""
-        self._ever_seen = False
-        self._camera_error = ""
-        self._board_opened_keyboard = False
-        self._autosave = False
-        self._autosave_id: Optional[str] = None
         self._calib_xs: List[float] = []
         self._calib_ys: List[float] = []
         self._calib_yaws: List[float] = []
@@ -220,13 +210,14 @@ class SenseHUD(PanelMixin):
         )
 
         self.root = tk.Tk()
-        self.root.title("SENSE")
+        self.root.title("SENSE v5.1 — Accessibility Controller HUD")
         icon_p = resolve_app_icon_path()
         if icon_p is not None:
             try:
                 self.root.iconbitmap(default=str(icon_p))
             except Exception:
                 pass
+        self.root.configure(bg="#0b1120")
         self.root.attributes("-topmost", True)
         self.root.protocol("WM_DELETE_WINDOW", self._on_window_close_button)
         self.root.bind("<Escape>", self._on_escape_event)
@@ -243,36 +234,16 @@ class SenseHUD(PanelMixin):
             on_select=self._on_radial_select,
             custom_pages=self.profile.accessibility.radial_custom_pages,
         )
-        hold = self._panel_hold()
         self.mini_dock = FloatingMiniDock(
             self.root,
             on_action=self._on_mini_dock_action,
-            dwell_hold_sec=hold,
+            dwell_hold_sec=min(0.75, max(0.45, self.profile.dwell.hold_sec * 0.75)),
         )
         self.virtual_keyboard = AssistiveVirtualKeyboard(
             self.root,
             on_type_text=self._on_vk_type_text,
             on_action=self._on_vk_action,
-            dwell_hold_sec=hold,
-            on_replace=self._on_vk_replace,
-        )
-        self.speak_board = SpeakBoard(
-            self.root,
-            on_say=self._speak,
-            dwell_hold_sec=max(0.6, self.profile.dwell.hold_sec),
-            phrases=self.profile.accessibility.phrases,
-            on_phrases=self._keep_phrases,
-            on_compose=self._on_board_compose,
-            on_close=self._refresh_status_widgets,
-        )
-        self.fruit_game = FruitGame(
-            self.root,
-            dwell_hold_sec=self.profile.dwell.hold_sec,
-            on_pick=lambda: self.audio.play("click"),
-            on_finish=lambda: self.audio.play("calib_ok"),
-            on_hold=self._set_dwell_hold,
-            on_steady=lambda: self._choose_preset("tremor_assist"),
-            on_close=self._refresh_status_widgets,
+            dwell_hold_sec=min(0.75, max(0.45, self.profile.dwell.hold_sec * 0.75)),
         )
         self.zoom_lens = AssistiveZoomLens(
             self.root,
@@ -300,14 +271,17 @@ class SenseHUD(PanelMixin):
             return self.monitor_warper.active_monitor
         return find_monitor_for_point(x, y, monitors)
 
-    def _panel_hold(self) -> float:
-        """Bảng nổi toàn nút to nên được phép nhấp nhanh hơn ngoài màn hình."""
-        return min(0.9, max(0.45, self.profile.dwell.hold_sec * 0.75))
-
-    @property
-    def _panels(self) -> Tuple[Any, ...]:
-        """Các bảng nổi, bảng nằm trên xét trước."""
-        return (self.virtual_keyboard, self.speak_board, self.fruit_game, self.mini_dock)
+    def _fit_window_dpi_safe(self) -> None:
+        """Tự đo kích thước thực theo DPI (100%–200%) để không bao giờ bị cắt cụt nội dung."""
+        self.root.update_idletasks()
+        req_w = max(480, int(self._content_frame.winfo_reqwidth()) + 28)
+        req_h = max(620, int(self._content_frame.winfo_reqheight()) + 24)
+        max_w = max(480, int(self.root.winfo_screenwidth() * 0.48))
+        max_h = max(560, int(self.root.winfo_screenheight() * 0.88))
+        win_w = min(req_w, max_w)
+        win_h = min(req_h, max_h)
+        self.root.geometry(f"{win_w}x{win_h}+20+20")
+        self.root.minsize(min(460, win_w), min(520, win_h))
 
     def _enqueue_ui(self, event_type: str, data: Any) -> None:
         if not self._running:
@@ -320,6 +294,714 @@ class SenseHUD(PanelMixin):
                 self._ui_queue.put_nowait((event_type, data))
             except queue.Empty:
                 pass
+
+    @staticmethod
+    def _styled_button(
+        parent: tk.Misc,
+        text: str,
+        command: Any,
+        bg: str,
+        active_bg: str,
+        fg: str = "#ffffff",
+        font: Tuple[Any, ...] = ("Segoe UI", 9, "bold"),
+        padx: int = 8,
+        pady: int = 5,
+    ) -> tk.Button:
+        """Tạo nút đạt chuẩn tương phản WCAG AA (>= 4.5:1) và có viền focus bàn phím rõ ràng."""
+        return tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=active_bg,
+            activeforeground=fg,
+            relief="flat",
+            highlightthickness=2,
+            highlightbackground="#0b1120",
+            highlightcolor="#38bdf8",
+            padx=padx,
+            pady=pady,
+            font=font,
+            cursor="hand2",
+        )
+
+    @staticmethod
+    def _styled_check(
+        parent: tk.Misc,
+        text: str,
+        variable: tk.BooleanVar,
+        command: Any,
+        fg: str = "#e2e8f0",
+        bg: str = "#0b1120",
+        font: Tuple[Any, ...] = ("Segoe UI", 8),
+    ) -> tk.Checkbutton:
+        return tk.Checkbutton(
+            parent,
+            text=text,
+            variable=variable,
+            command=command,
+            fg=fg,
+            bg=bg,
+            selectcolor="#1e293b",
+            activebackground=bg,
+            activeforeground="#ffffff",
+            highlightthickness=1,
+            highlightbackground=bg,
+            highlightcolor="#38bdf8",
+            font=font,
+        )
+
+    def _on_canvas_resize(self, event: Any) -> None:
+        width = max(360, int(getattr(event, "width", 460)))
+        self._scroll_canvas.itemconfigure(self._content_win_id, width=width)
+        wrap = max(300, width - 36)
+        for lbl in getattr(self, "_wrappable_labels", []):
+            try:
+                lbl.configure(wraplength=wrap)
+            except Exception:
+                pass
+
+    def _on_mousewheel_scroll(self, event: Any) -> None:
+        delta = getattr(event, "delta", 0)
+        if delta:
+            direction = -1 if delta > 0 else 1
+            steps = max(1, abs(int(delta / 120)))
+            self._scroll_canvas.yview_scroll(direction * steps, "units")
+
+    def _build_ui(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+        style.configure("TProgressbar", troughcolor="#1e293b", background="#38bdf8")
+
+        outer = tk.Frame(self.root, bg="#0b1120")
+        outer.pack(fill="both", expand=True)
+        self._scroll_canvas = tk.Canvas(outer, bg="#0b1120", highlightthickness=0, bd=0)
+        v_scroll = ttk.Scrollbar(outer, orient="vertical", command=self._scroll_canvas.yview)
+        self._scroll_canvas.configure(yscrollcommand=v_scroll.set)
+        v_scroll.pack(side="right", fill="y")
+        self._scroll_canvas.pack(side="left", fill="both", expand=True)
+
+        self._content_frame = tk.Frame(self._scroll_canvas, bg="#0b1120")
+        self._content_win_id = self._scroll_canvas.create_window((0, 0), window=self._content_frame, anchor="nw")
+        self._content_frame.bind(
+            "<Configure>",
+            lambda _e: self._scroll_canvas.configure(scrollregion=self._scroll_canvas.bbox("all")),
+        )
+        self._scroll_canvas.bind("<Configure>", self._on_canvas_resize)
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel_scroll)
+        self._wrappable_labels: List[tk.Label] = []
+
+        body = self._content_frame
+
+        header = tk.Frame(body, bg="#0f172a", padx=12, pady=10)
+        header.pack(fill="x")
+        title_row = tk.Frame(header, bg="#0f172a")
+        title_row.pack(fill="x")
+        tk.Label(
+            title_row,
+            text="SENSE v5.1 Accessibility HUD",
+            fg="#f8fafc",
+            bg="#0f172a",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(side="left")
+
+        self.lbl_mode_badge = tk.Label(
+            title_row,
+            text="DRY-RUN" if self.controller.dry_run else "LIVE",
+            fg="#0b1120",
+            bg="#facc15" if self.controller.dry_run else "#4ade80",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        )
+        self.lbl_mode_badge.pack(side="right")
+
+        quick_top = tk.Frame(header, bg="#0f172a")
+        quick_top.pack(fill="x", pady=(4, 0))
+        self.btn_simple_mode = self._styled_button(
+            quick_top,
+            text="Chế độ: Đơn giản" if self.profile.accessibility.simple_mode else "Chế độ: Nâng cao",
+            command=self._toggle_simple_mode,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        )
+        self.btn_simple_mode.pack(side="left", padx=(0, 4))
+        self._styled_button(
+            quick_top,
+            text="Hướng dẫn",
+            command=self._open_onboarding_wizard,
+            bg="#0369a1",
+            active_bg="#075985",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        ).pack(side="left", padx=(0, 4))
+        self._styled_button(
+            quick_top,
+            text="Thu khay",
+            command=self._hide_to_tray,
+            bg="#334155",
+            active_bg="#475569",
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        ).pack(side="right")
+
+        self.lbl_source = tk.Label(
+            header,
+            text="Nguồn: đang khởi tạo...",
+            fg="#cbd5e1",
+            bg="#0f172a",
+            font=("Segoe UI", 9),
+            justify="left",
+            anchor="w",
+        )
+        self.lbl_source.pack(fill="x", pady=(3, 0))
+
+        self.lbl_quality = tk.Label(
+            header,
+            text="Chất lượng: chờ tín hiệu camera...",
+            fg="#94a3b8",
+            bg="#0f172a",
+            font=("Consolas", 8),
+            justify="left",
+            anchor="w",
+        )
+        self.lbl_quality.pack(fill="x", pady=(1, 0))
+
+        self.lbl_wellness = tk.Label(
+            header,
+            text="Sức khỏe: Đang theo dõi tư thế & chớp mắt...",
+            fg="#86efac",
+            bg="#0f172a",
+            font=("Segoe UI", 8),
+            justify="left",
+            anchor="w",
+        )
+        self.lbl_wellness.pack(fill="x", pady=(1, 0))
+
+        # Mini bản đồ con trỏ (Radar 2D)
+        radar_box = tk.Frame(body, bg="#0b1120", padx=12, pady=5)
+        radar_box.pack(fill="x")
+        self._radar_w = 420
+        self._radar_h = 108
+        self.radar = tk.Canvas(
+            radar_box,
+            width=self._radar_w,
+            height=self._radar_h,
+            bg="#0f172a",
+            highlightthickness=1,
+            highlightbackground="#334155",
+        )
+        self.radar.pack()
+        self.radar.create_line(self._radar_w // 2, 0, self._radar_w // 2, self._radar_h, fill="#1e293b", dash=(3, 3))
+        self.radar.create_line(0, self._radar_h // 2, self._radar_w, self._radar_h // 2, fill="#1e293b", dash=(3, 3))
+        self.radar_dot = self.radar.create_oval(204, 48, 216, 60, fill="#38bdf8", outline="#ffffff", width=2)
+        self.radar_ring = self.radar.create_oval(196, 40, 224, 68, outline="#f59e0b", width=2)
+
+        # Telemetry 6-DOF + EAR + Dwell
+        metrics = tk.Frame(body, bg="#0b1120", padx=12, pady=3)
+        metrics.pack(fill="x")
+        self.lbl_coords = tk.Label(
+            metrics,
+            text="Con trỏ: (0, 0)",
+            fg="#f1f5f9",
+            bg="#0b1120",
+            font=("Consolas", 9),
+        )
+        self.lbl_coords.pack(anchor="w")
+
+        self._metrics_adv = tk.Frame(metrics, bg="#0b1120")
+        self._metrics_adv.pack(fill="x")
+        self.lbl_pose = tk.Label(
+            self._metrics_adv,
+            text="6-DOF: Yaw 0.0° | Pitch 0.0° | Roll 0.0° | Z 0mm",
+            fg="#7dd3fc",
+            bg="#0b1120",
+            font=("Consolas", 9),
+        )
+        self.lbl_pose.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_ear = tk.Label(
+            self._metrics_adv,
+            text="EAR Trái: 0.000 | Phải: 0.000",
+            fg="#e2e8f0",
+            bg="#0b1120",
+            font=("Consolas", 9),
+        )
+        self.lbl_ear.pack(anchor="w", pady=(2, 3))
+
+        self.lbl_ear_wizard = tk.Label(
+            self._metrics_adv,
+            text="Hiệu chuẩn mắt EAR: sẵn sàng (3s mở mắt + 3 lần nháy 2 mắt)",
+            fg="#cbd5e1",
+            bg="#0b1120",
+            font=("Segoe UI", 8),
+            justify="left",
+            anchor="w",
+        )
+        self.lbl_ear_wizard.pack(fill="x", pady=(0, 3))
+
+        self._lbl_dwell_title = tk.Label(
+            metrics,
+            text="Tiến độ Dwell-Click (giữ yên để nhấp):",
+            fg="#cbd5e1",
+            bg="#0b1120",
+            font=("Segoe UI", 8),
+        )
+        self._lbl_dwell_title.pack(anchor="w")
+        self.dwell_bar = ttk.Progressbar(metrics, maximum=100, value=0)
+        self.dwell_bar.pack(fill="x", pady=(2, 5))
+
+        # Tùy chọn nhanh
+        controls = tk.Frame(body, bg="#0b1120", padx=12, pady=2)
+        controls.pack(fill="x")
+
+        self.var_dry_run = tk.BooleanVar(value=self.controller.dry_run)
+        self._styled_check(
+            controls,
+            text="Chế độ an toàn DRY-RUN (không di chuyển chuột thật)",
+            variable=self.var_dry_run,
+            command=self._on_toggle_dry_run,
+            fg="#fde68a",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w")
+
+        self._controls_adv = tk.Frame(controls, bg="#0b1120")
+        self._controls_adv.pack(fill="x")
+        opt_row1 = tk.Frame(self._controls_adv, bg="#0b1120")
+        opt_row1.pack(fill="x", pady=(2, 2))
+        self.var_pose_6dof = tk.BooleanVar(value=(self.profile.head_mapping.mode == "pose_6dof"))
+        self._styled_check(opt_row1, "Ánh xạ 6-DOF", self.var_pose_6dof, self._on_toggle_pose_mode).pack(side="left")
+
+        self.var_overlay = tk.BooleanVar(value=self.profile.overlay.enabled)
+        self._styled_check(opt_row1, "Vòng Dwell", self.var_overlay, self._on_toggle_overlay).pack(side="left", padx=(6, 0))
+
+        self.var_audio = tk.BooleanVar(value=self.profile.safety.audio_feedback)
+        self._styled_check(opt_row1, "Âm báo", self.var_audio, self._on_toggle_audio).pack(side="left", padx=(6, 0))
+
+        self.var_mic = tk.BooleanVar(value=self.profile.voice.enabled)
+        self._styled_check(opt_row1, "Micro", self.var_mic, self._on_toggle_mic).pack(side="right")
+
+        opt_row2 = tk.Frame(self._controls_adv, bg="#0b1120")
+        opt_row2.pack(fill="x", pady=(0, 5))
+        self.var_virtual_screen = tk.BooleanVar(value=self.profile.head_mapping.use_virtual_screen)
+        self._styled_check(
+            opt_row2,
+            "Đa màn hình (Virtual)",
+            self.var_virtual_screen,
+            self._on_toggle_virtual_screen,
+        ).pack(side="left")
+
+        self.var_auto_recenter = tk.BooleanVar(value=self.profile.head_mapping.auto_recenter_enabled)
+        self._styled_check(
+            opt_row2,
+            "Tự định tâm",
+            self.var_auto_recenter,
+            self._on_toggle_auto_recenter,
+        ).pack(side="left", padx=(6, 0))
+
+        self.btn_drag = self._styled_button(
+            opt_row2,
+            text="Kéo thả: TẮT",
+            command=self._toggle_drag,
+            bg="#1e293b",
+            active_bg="#334155",
+            fg="#f1f5f9",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        )
+        self.btn_drag.pack(side="right")
+
+        # Hàng nút 1: Tạm dừng & Định tâm 6-DOF
+        self._btn_row1 = tk.Frame(controls, bg="#0b1120")
+        btn_row1 = self._btn_row1
+        btn_row1.pack(fill="x", pady=(0, 4))
+        self.btn_pause = self._styled_button(
+            btn_row1, text="Tạm dừng (F8)", command=self._toggle_pause, bg="#b91c1c", active_bg="#991b1b"
+        )
+        self.btn_pause.pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        self.btn_recenter = self._styled_button(
+            btn_row1, text="Định tâm đầu (6-DOF)", command=self._recenter_head, bg="#0f766e", active_bg="#115e59"
+        )
+        self.btn_recenter.pack(side="left", expand=True, fill="x")
+
+        # Hàng nút 2: Hiệu chuẩn đầu & EAR + Hoàn tác (.bak)
+        btn_row2 = tk.Frame(controls, bg="#0b1120")
+        btn_row2.pack(fill="x", pady=(0, 4))
+        self.btn_calib = self._styled_button(
+            btn_row2, text="Hiệu chuẩn đầu (4s)", command=self._start_head_calibration, bg="#0369a1", active_bg="#075985"
+        )
+        self.btn_calib.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self.btn_ear_calib = self._styled_button(
+            btn_row2, text="Hiệu chuẩn mắt EAR", command=self._start_ear_calibration, bg="#6d28d9", active_bg="#5b21b6"
+        )
+        self.btn_ear_calib.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self._styled_button(
+            btn_row2,
+            text="Hoàn tác",
+            command=self._undo_calibration_backup,
+            bg="#334155",
+            active_bg="#475569",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=5,
+        ).pack(side="left")
+
+        # Hàng nút 3: Ngắm tinh, Cuộn đầu, Menu nhanh (F9)
+        btn_row3 = tk.Frame(controls, bg="#0b1120")
+        btn_row3.pack(fill="x", pady=(0, 4))
+        self.btn_precision = self._styled_button(
+            btn_row3,
+            text="Ngắm tinh: TẮT",
+            command=self._toggle_precision_mode,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=4,
+        )
+        self.btn_precision.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self.btn_scroll_mode = self._styled_button(
+            btn_row3,
+            text="Cuộn đầu: TẮT",
+            command=self._toggle_scroll_mode,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=4,
+        )
+        self.btn_scroll_mode.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self.btn_radial = self._styled_button(
+            btn_row3,
+            text="Menu nhanh (F9)",
+            command=self._toggle_radial_menu,
+            bg="#334155",
+            active_bg="#475569",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=4,
+        )
+        self.btn_radial.pack(side="left", expand=True, fill="x")
+
+        # Hàng nút 4 (Mới Wave 3): Mini-Dock nổi, Phím ảo nội bộ, Kính lúp, Đổi màn hình
+        btn_row4 = tk.Frame(controls, bg="#0b1120")
+        btn_row4.pack(fill="x", pady=(0, 6))
+        self.btn_mini_dock = self._styled_button(
+            btn_row4,
+            text="Thanh nổi",
+            command=self._toggle_mini_dock,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=5,
+            pady=4,
+        )
+        self.btn_mini_dock.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self.btn_vk = self._styled_button(
+            btn_row4,
+            text="Phím ảo",
+            command=self._toggle_virtual_keyboard,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=5,
+            pady=4,
+        )
+        self.btn_vk.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self.btn_zoom = self._styled_button(
+            btn_row4,
+            text="Kính lúp",
+            command=self._toggle_zoom_lens,
+            bg="#1e293b",
+            active_bg="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=5,
+            pady=4,
+        )
+        self.btn_zoom.pack(side="left", expand=True, fill="x", padx=(0, 4))
+
+        self._styled_button(
+            btn_row4,
+            text="Đổi màn",
+            command=self._warp_next_monitor,
+            bg="#1d4ed8",
+            active_bg="#1e40af",
+            font=("Segoe UI", 8, "bold"),
+            padx=5,
+            pady=4,
+        ).pack(side="left", expand=True, fill="x")
+
+        # Khung Preset, Profile & Chỉnh nhanh Dwell + Lưu Profile
+        preset_box = tk.Frame(body, bg="#0f172a", padx=10, pady=6)
+        preset_box.pack(fill="x", padx=12, pady=(2, 6))
+
+        p_row1 = tk.Frame(preset_box, bg="#0f172a")
+        p_row1.pack(fill="x")
+        tk.Label(p_row1, text="Preset:", fg="#e2e8f0", bg="#0f172a", font=("Segoe UI", 8, "bold")).pack(side="left")
+
+        self._preset_map = {label: pid for pid, label, _desc in list_profile_presets()}
+        self.var_preset = tk.StringVar(value=list(self._preset_map.keys())[0])
+        self.cmb_preset = ttk.Combobox(
+            p_row1,
+            textvariable=self.var_preset,
+            values=list(self._preset_map.keys()),
+            state="readonly",
+            width=20,
+        )
+        self.cmb_preset.pack(side="left", padx=(6, 6), fill="x", expand=True)
+        self._styled_button(
+            p_row1,
+            text="Áp dụng",
+            command=self._apply_selected_preset,
+            bg="#0369a1",
+            active_bg="#075985",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        ).pack(side="left", padx=(0, 4))
+        self._styled_button(
+            p_row1,
+            text="Lưu",
+            command=lambda: self._save_profile_safe("manual_save", announce=True),
+            bg="#15803d",
+            active_bg="#166534",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        ).pack(side="left")
+
+        # Chọn nhanh Profile người dùng (%APPDATA% + profile hiện tại)
+        prof_row = tk.Frame(preset_box, bg="#0f172a")
+        prof_row.pack(fill="x", pady=(4, 0))
+        tk.Label(prof_row, text="Profile:", fg="#e2e8f0", bg="#0f172a", font=("Segoe UI", 8, "bold")).pack(side="left")
+        user_profs = list_user_profiles(extra_paths=[self.profile_path])
+        self._profile_choices = {p.stem: p for p in user_profs}
+        if self.profile_path.stem not in self._profile_choices:
+            self._profile_choices[self.profile_path.stem] = self.profile_path
+        self.var_profile_choice = tk.StringVar(value=self.profile_path.stem)
+        self.cmb_profile = ttk.Combobox(
+            prof_row,
+            textvariable=self.var_profile_choice,
+            values=list(self._profile_choices.keys()),
+            state="readonly",
+            width=20,
+        )
+        self.cmb_profile.pack(side="left", padx=(6, 6), fill="x", expand=True)
+        self._styled_button(
+            prof_row,
+            text="Nạp",
+            command=self._load_selected_profile,
+            bg="#334155",
+            active_bg="#475569",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        ).pack(side="left")
+
+        p_row2 = tk.Frame(preset_box, bg="#0f172a")
+        p_row2.pack(fill="x", pady=(4, 0))
+        self.lbl_dwell_sec = tk.Label(
+            p_row2,
+            text=f"Dwell: {self.profile.dwell.hold_sec:.2f}s",
+            fg="#cbd5e1",
+            bg="#0f172a",
+            font=("Consolas", 8),
+            width=12,
+            anchor="w",
+        )
+        self.lbl_dwell_sec.pack(side="left")
+        self.scale_dwell = tk.Scale(
+            p_row2,
+            from_=0.35,
+            to=2.0,
+            resolution=0.05,
+            orient="horizontal",
+            showvalue=False,
+            command=self._on_dwell_hold_change,
+            bg="#0f172a",
+            fg="#f8fafc",
+            troughcolor="#1e293b",
+            highlightthickness=1,
+            highlightbackground="#0f172a",
+            highlightcolor="#38bdf8",
+            bd=0,
+        )
+        self.scale_dwell.set(self.profile.dwell.hold_sec)
+        self.scale_dwell.pack(side="left", fill="x", expand=True)
+
+        # Khung Thiết bị & Tiện ích Người dùng cuối (v5.0)
+        dev_box = tk.Frame(body, bg="#0f172a", padx=10, pady=6)
+        dev_box.pack(fill="x", padx=12, pady=(0, 6))
+        self._camera_devices = list_cameras(probe_cv2=False)
+        self._camera_map = {d.name: d.index for d in self._camera_devices}
+        cur_cam_label = next(
+            (d.name for d in self._camera_devices if d.index == self.profile.camera_index),
+            self._camera_devices[0].name if self._camera_devices else "Camera 0 (Mặc định)",
+        )
+        dev_row1 = tk.Frame(dev_box, bg="#0f172a")
+        dev_row1.pack(fill="x")
+        tk.Label(dev_row1, text="Camera:", fg="#e2e8f0", bg="#0f172a", font=("Segoe UI", 8, "bold"), width=7, anchor="w").pack(side="left")
+        self.var_camera = tk.StringVar(value=cur_cam_label)
+        self.cmb_camera = ttk.Combobox(
+            dev_row1,
+            textvariable=self.var_camera,
+            values=[d.name for d in self._camera_devices],
+            state="readonly",
+        )
+        self.cmb_camera.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.cmb_camera.bind("<<ComboboxSelected>>", self._on_camera_changed)
+
+        self._mic_devices = list_microphones()
+        self._mic_map = {d.name: d.index for d in self._mic_devices}
+        cur_mic_label = next(
+            (d.name for d in self._mic_devices if d.index == self.profile.voice.microphone_index),
+            self._mic_devices[0].name if self._mic_devices else "Mặc định hệ thống",
+        )
+        dev_row2 = tk.Frame(dev_box, bg="#0f172a")
+        dev_row2.pack(fill="x", pady=(4, 0))
+        tk.Label(dev_row2, text="Micro:", fg="#e2e8f0", bg="#0f172a", font=("Segoe UI", 8, "bold"), width=7, anchor="w").pack(side="left")
+        self.var_mic_device = tk.StringVar(value=cur_mic_label)
+        self.cmb_mic = ttk.Combobox(
+            dev_row2,
+            textvariable=self.var_mic_device,
+            values=[d.name for d in self._mic_devices],
+            state="readonly",
+        )
+        self.cmb_mic.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.cmb_mic.bind("<<ComboboxSelected>>", self._on_mic_device_changed)
+
+        dev_row3 = tk.Frame(dev_box, bg="#0f172a")
+        dev_row3.pack(fill="x", pady=(4, 0))
+        self.var_magnetic_snap = tk.BooleanVar(value=self.profile.accessibility.magnetic_snap_enabled)
+        self._styled_check(
+            dev_row3,
+            "Hút mục tiêu thông minh (MSAA)",
+            self.var_magnetic_snap,
+            self._on_toggle_magnetic_snap,
+            bg="#0f172a",
+        ).pack(side="left")
+
+        self.var_autostart = tk.BooleanVar(
+            value=bool(self.profile.accessibility.autostart_windows or is_autostart_enabled())
+        )
+        self._styled_check(
+            dev_row3,
+            "Tự mở cùng Win",
+            self.var_autostart,
+            self._on_toggle_autostart,
+            bg="#0f172a",
+        ).pack(side="right")
+
+        # Khung giọng nói Offline & chế độ Đọc chính tả gõ chữ
+        voice_box = tk.Frame(body, bg="#0b1120", padx=12, pady=4)
+        voice_box.pack(fill="x")
+        v_head = tk.Frame(voice_box, bg="#0b1120")
+        v_head.pack(fill="x")
+        self.lbl_voice = tk.Label(
+            v_head,
+            text="Giọng nói: đang khởi động...",
+            fg="#cbd5e1",
+            bg="#0b1120",
+            font=("Segoe UI", 8),
+            justify="left",
+            anchor="w",
+        )
+        self.lbl_voice.pack(side="left", fill="x", expand=True)
+
+        self.btn_dictation = self._styled_button(
+            v_head,
+            text="Chế độ: LỆNH",
+            command=self._toggle_dictation_mode,
+            bg="#1e293b",
+            active_bg="#334155",
+            fg="#7dd3fc",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        )
+        self.btn_dictation.pack(side="right")
+
+        self.lbl_partial = tk.Label(
+            voice_box,
+            text="Nghe trực tiếp: —",
+            fg="#94a3b8",
+            bg="#0b1120",
+            font=("Segoe UI", 8, "italic"),
+        )
+        self.lbl_partial.pack(anchor="w", pady=(2, 2))
+
+        self._voice_test_row = tk.Frame(voice_box, bg="#0b1120")
+        v_row = self._voice_test_row
+        v_row.pack(fill="x", pady=(2, 0))
+        self.entry_voice = tk.Entry(
+            v_row,
+            bg="#1e293b",
+            fg="#f8fafc",
+            insertbackground="#38bdf8",
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground="#334155",
+            highlightcolor="#38bdf8",
+            font=("Segoe UI", 9),
+        )
+        self.entry_voice.insert(0, "nhấp trái")
+        self.entry_voice.bind("<Return>", lambda _e: self._send_text_voice())
+        self.entry_voice.pack(side="left", expand=True, fill="x", ipady=4, padx=(0, 6))
+        self._styled_button(
+            v_row,
+            text="Gửi",
+            command=self._send_text_voice,
+            bg="#334155",
+            active_bg="#475569",
+            fg="#f8fafc",
+            padx=12,
+            pady=4,
+        ).pack(side="left")
+
+        # Nhật ký sự kiện có Scrollbar riêng (giới hạn 200 dòng)
+        self._log_box = tk.Frame(body, bg="#0b1120", padx=12, pady=6)
+        log_box = self._log_box
+        log_box.pack(fill="both", expand=True)
+        log_scroll = ttk.Scrollbar(log_box, orient="vertical")
+        self.log_text = tk.Text(
+            log_box,
+            height=6,
+            bg="#0f172a",
+            fg="#e2e8f0",
+            relief="flat",
+            font=("Consolas", 8),
+            state="disabled",
+            yscrollcommand=log_scroll.set,
+        )
+        log_scroll.configure(command=self.log_text.yview)
+        log_scroll.pack(side="right", fill="y")
+        self.log_text.pack(side="left", fill="both", expand=True)
+
+        self._wrappable_labels = [
+            self.lbl_source,
+            self.lbl_quality,
+            self.lbl_wellness,
+            self.lbl_ear_wizard,
+            self.lbl_voice,
+        ]
+        self._apply_simple_mode_ui()
 
     def _on_escape_event(self, event: Any = None) -> None:
         # Không cướp phím Escape bật Pause nếu người dùng đang nhập ô giọng nói hoặc mở Combobox
@@ -343,12 +1025,13 @@ class SenseHUD(PanelMixin):
             self.radial_menu.close()
             self._restore_radial_precision()
             self._refresh_status_widgets()
+            self._log("Đã đóng Menu nhanh.")
             return
-        for panel in (self.virtual_keyboard, self.speak_board, self.fruit_game):
-            if panel.is_visible:
-                panel.hide()
-                self._refresh_status_widgets()
-                return
+        if self.virtual_keyboard.is_visible:
+            self.virtual_keyboard.hide()
+            self._refresh_status_widgets()
+            self._log("Đã ẩn Bàn phím ảo nội bộ.")
+            return
         self._toggle_pause()
 
     def _is_busy_mode_blocked(self) -> bool:
@@ -360,7 +1043,59 @@ class SenseHUD(PanelMixin):
         )
 
     def _refresh_status_widgets(self, override_active: bool = False) -> None:
-        self._refresh_controls()
+        if self.controller.paused:
+            self.lbl_mode_badge.configure(text="PAUSED", bg="#b91c1c", fg="#ffffff")
+        elif self._away_paused:
+            self.lbl_mode_badge.configure(text="VẮNG MẶT", bg="#64748b", fg="#ffffff")
+        elif override_active:
+            self.lbl_mode_badge.configure(text="CHUỘT THẬT", bg="#fde047", fg="#0b1120")
+        elif self.controller.uipi_blocked:
+            self.lbl_mode_badge.configure(text="UIPI ADMIN", bg="#fb7185", fg="#0b1120")
+        elif self.scroll_ctrl.active:
+            self.lbl_mode_badge.configure(text="CUỘN ĐẦU", bg="#2dd4bf", fg="#0b1120")
+        elif self.smoother.precision_active:
+            self.lbl_mode_badge.configure(text="NGẮM TINH", bg="#c084fc", fg="#0b1120")
+        elif self.controller.dry_run:
+            self.lbl_mode_badge.configure(text="DRY-RUN", bg="#facc15", fg="#0b1120")
+        else:
+            self.lbl_mode_badge.configure(text="LIVE", bg="#4ade80", fg="#0b1120")
+
+        self.btn_pause.configure(
+            text="Tiếp tục (F8)" if self.controller.paused else "Tạm dừng (F8)",
+            bg="#15803d" if self.controller.paused else "#b91c1c",
+            activebackground="#166534" if self.controller.paused else "#991b1b",
+        )
+        self.btn_drag.configure(
+            text="Kéo thả: ĐANG GIỮ" if self.controller.dragging else "Kéo thả: TẮT",
+            bg="#c2410c" if self.controller.dragging else "#1e293b",
+            activebackground="#9a3412" if self.controller.dragging else "#334155",
+            fg="#ffffff" if self.controller.dragging else "#f1f5f9",
+        )
+        self.btn_precision.configure(
+            text="Ngắm tinh: BẬT" if self.smoother.precision_active else "Ngắm tinh: TẮT",
+            bg="#6d28d9" if self.smoother.precision_active else "#1e293b",
+            activebackground="#5b21b6" if self.smoother.precision_active else "#334155",
+            fg="#ffffff" if self.smoother.precision_active else "#f1f5f9",
+        )
+        self.btn_scroll_mode.configure(
+            text="Cuộn đầu: BẬT" if self.scroll_ctrl.active else "Cuộn đầu: TẮT",
+            bg="#0f766e" if self.scroll_ctrl.active else "#1e293b",
+            activebackground="#115e59" if self.scroll_ctrl.active else "#334155",
+            fg="#ffffff" if self.scroll_ctrl.active else "#f1f5f9",
+        )
+        if hasattr(self, "btn_mini_dock"):
+            self.btn_mini_dock.configure(
+                bg="#0284c7" if getattr(self, "mini_dock", None) and self.mini_dock.is_visible else "#1e293b"
+            )
+        if hasattr(self, "btn_vk"):
+            self.btn_vk.configure(
+                bg="#0284c7" if getattr(self, "virtual_keyboard", None) and self.virtual_keyboard.is_visible else "#1e293b"
+            )
+        if hasattr(self, "btn_zoom"):
+            zoom_on = self._zoom_manual_enabled or (
+                self.smoother.precision_active and self.profile.accessibility.zoom_lens_enabled
+            )
+            self.btn_zoom.configure(bg="#7e22ce" if zoom_on else "#1e293b")
         if hasattr(self, "mini_dock"):
             self.mini_dock.set_state_flags(
                 paused=self.controller.paused,
@@ -368,22 +1103,21 @@ class SenseHUD(PanelMixin):
                 scroll=self.scroll_ctrl.active,
                 dragging=self.controller.dragging,
                 vk_open=self.virtual_keyboard.is_visible,
-                speak_open=self.speak_board.is_visible,
             )
         if getattr(self, "tray", None) is not None and self.tray.is_running:
             if self.controller.paused:
-                words = "đang nghỉ"
+                state_lbl = "TẠM DỪNG"
             elif self._away_paused:
-                words = "không thấy bạn"
+                state_lbl = "TẠM NGHỈ (AWAY)"
             elif override_active:
-                words = "đang nhường chuột"
+                state_lbl = "NHƯỜNG CHUỘT THẬT"
             else:
-                words = "đang tập" if self.controller.dry_run else "đang theo bạn"
-            self.tray.update_tooltip(f"SENSE {words}")
+                state_lbl = "DRY-RUN" if self.controller.dry_run else "LIVE"
+            self.tray.update_tooltip(f"SENSE v5.1 — {state_lbl}")
 
     def _log(self, line: str) -> None:
         self.log_text.configure(state="normal")
-        self.log_text.insert("end", f"{line}\n")
+        self.log_text.insert("end", f"> {line}\n")
         self._log_line_count += 1
         if self._log_line_count > MAX_LOG_LINES:
             self.log_text.delete("1.0", "2.0")
@@ -392,57 +1126,37 @@ class SenseHUD(PanelMixin):
         self.log_text.configure(state="disabled")
 
     def _save_profile_safe(self, context: str, announce: bool = False, backup: bool = False) -> bool:
-        # Quy tắc theo từng ứng dụng đổi tạm hai số này; chỉ ghi mức do người dùng chọn.
-        shown = self.profile.dwell.hold_sec, self.profile.filter.sniper_speed_scale
-        self.profile.dwell.hold_sec = self._base_dwell_hold_sec
-        self.profile.filter.sniper_speed_scale = self._base_sniper_scale
         try:
             if backup:
                 save_profile_backup(self.profile_path)
             self.profile.to_json(self.profile_path)
             if announce:
-                self._tell("Đã lưu cài đặt.")
+                self._log(f"Đã lưu profile vào {self.profile_path.name}.")
             return True
         except OSError as exc:
-            self._tell("Không lưu được cài đặt, có thể ổ đĩa đầy hoặc bị khóa.")
-            self._log(f"{context}: {exc}")
+            self._log(f"[Cảnh báo] Không lưu được profile ({context}): {exc}")
             return False
-        finally:
-            self.profile.dwell.hold_sec, self.profile.filter.sniper_speed_scale = shown
-
-    def _changed(self) -> None:
-        """Tự lưu một lúc sau lần đổi cuối cùng (chỉ khi chạy thật, không phải trong kiểm thử)."""
-        if not self._autosave or not self._running:
-            return
-        if self._autosave_id is not None:
-            self.root.after_cancel(self._autosave_id)
-        self._autosave_id = self.root.after(1500, self._autosave_now)
-
-    def _autosave_now(self) -> None:
-        self._autosave_id = None
-        self._save_profile_safe("autosave")
 
     def _undo_calibration_backup(self) -> None:
         restored = restore_profile_backup(self.profile_path)
         if restored is None:
-            self._tell("Chưa có lần căn chỉnh nào trước đó.")
+            self._log("Chưa có bản sao lưu hiệu chuẩn (.bak) để hoàn tác.")
             return
-        self._apply_loaded_profile(restored, "Đã trả lại căn chỉnh trước.")
+        self._apply_loaded_profile(restored, f"Đã hoàn tác hiệu chuẩn từ {self.profile_path.name}.bak")
 
     def _load_selected_profile(self) -> None:
-        key = self._profile_names.get(self.var_profile_choice.get(), "")
+        key = self.var_profile_choice.get()
         target = self._profile_choices.get(key)
         if target is None or not target.is_file():
-            self._tell("Không tìm thấy bộ cài đặt này nữa.")
+            self._log(f"Không tìm thấy tệp profile '{key}'.")
             return
         try:
             loaded = SenseProfile.from_json(target)
         except Exception as exc:
-            self._tell("Không đọc được bộ cài đặt này.")
-            self._log(str(exc))
+            self._log(f"Lỗi nạp profile '{target.name}': {exc}")
             return
         self.profile_path = target
-        self._apply_loaded_profile(loaded, f"Đang dùng bộ cài đặt {self._profile_label(target.stem)}.")
+        self._apply_loaded_profile(loaded, f"Đã nạp profile '{loaded.profile_name}' từ {target.name}.")
 
     def _apply_loaded_profile(self, loaded: SenseProfile, log_msg: str) -> None:
         prev_cam = self.profile.camera_index
@@ -467,6 +1181,8 @@ class SenseHUD(PanelMixin):
         self.var_audio.set(self.profile.safety.audio_feedback)
         self.var_mic.set(self.profile.voice.enabled)
         self.var_auto_recenter.set(self.profile.head_mapping.auto_recenter_enabled)
+        self.scale_dwell.set(self.profile.dwell.hold_sec)
+        self.lbl_dwell_sec.configure(text=f"Dwell: {self.profile.dwell.hold_sec:.2f}s")
         self.audio.set_enabled(self.profile.safety.audio_feedback)
         self.audio.set_mode(self.profile.accessibility.audio_mode)
         self.audio.set_volume(self.profile.accessibility.audio_volume)
@@ -482,8 +1198,6 @@ class SenseHUD(PanelMixin):
         self.switch_scanner.interval_sec = self.profile.accessibility.switch_scan_interval_sec
         self._base_dwell_hold_sec = self.profile.dwell.hold_sec
         self._base_sniper_scale = self.profile.filter.sniper_speed_scale
-        self._sync_dwell_hold()
-        self.speak_board.set_phrases(self.profile.accessibility.phrases)
         self.voice.cfg = self.profile.voice
         if hasattr(self.voice, "post_processor"):
             self.voice.post_processor.code_symbols_enabled = bool(self.profile.voice.code_symbols_enabled)
@@ -518,7 +1232,22 @@ class SenseHUD(PanelMixin):
             self.var_mic_device.set(mic_label)
         self._apply_simple_mode_ui()
         if self.profile.camera_index != prev_cam and isinstance(self.tracker, WebcamFaceTracker):
-            self._reopen_camera()
+            old_tracker = self.tracker
+            new_tracker = create_tracker(
+                demo_mode=False,
+                camera_index=self.profile.camera_index,
+                mirror_camera=self.profile.head_mapping.mirror_camera,
+                target_fps=self.profile.head_mapping.target_fps,
+            )
+            try:
+                old_tracker.close()
+            except Exception:
+                pass
+            self.tracker = new_tracker
+            try:
+                self.tracker.start()
+            except Exception as exc:
+                self._log(translate_error_friendly(str(exc)))
         if self.profile.voice.enabled != prev_voice_enabled:
             self._sync_voice_async(self.profile.voice.enabled)
         elif self.profile.voice.enabled and self.profile.voice.microphone_index != prev_mic:
@@ -526,20 +1255,42 @@ class SenseHUD(PanelMixin):
         self._refresh_screen_bounds(force_log=False)
         self._refresh_status_widgets()
         self.audio.play("calib_step")
-        self._tell(log_msg)
+        self._log(log_msg)
+
+    def _apply_simple_mode_ui(self) -> None:
+        simple = bool(self.profile.accessibility.simple_mode)
+        if hasattr(self, "btn_simple_mode"):
+            self.btn_simple_mode.configure(text="Chế độ: Đơn giản" if simple else "Chế độ: Nâng cao")
+        if simple:
+            self._metrics_adv.pack_forget()
+            self._controls_adv.pack_forget()
+            self._voice_test_row.pack_forget()
+            self._log_box.pack_forget()
+        else:
+            if not self._metrics_adv.winfo_manager():
+                self._metrics_adv.pack(fill="x", before=self._lbl_dwell_title)
+            if not self._controls_adv.winfo_manager():
+                self._controls_adv.pack(fill="x", before=self._btn_row1)
+            if not self._voice_test_row.winfo_manager():
+                self._voice_test_row.pack(fill="x", pady=(2, 0))
+            if not self._log_box.winfo_manager():
+                self._log_box.pack(fill="both", expand=True)
 
     def _toggle_simple_mode(self) -> None:
         self.profile.accessibility.simple_mode = not self.profile.accessibility.simple_mode
         self._apply_simple_mode_ui()
-        self._changed()
+        self._log(
+            "Đã chuyển sang Chế độ Đơn giản."
+            if self.profile.accessibility.simple_mode
+            else "Đã chuyển sang Chế độ Nâng cao."
+        )
 
     def _on_toggle_magnetic_snap(self) -> None:
         enabled = bool(self.var_magnetic_snap.get())
         self.profile.accessibility.magnetic_snap_enabled = enabled
         self.target_snap.enabled = enabled
         self.target_snap.reset()
-        self._tell("Con trỏ sẽ tự bám vào nút khi ở gần." if enabled else "Con trỏ đi tự do, không bám nút nữa.")
-        self._changed()
+        self._log("Đã bật hút mục tiêu thông minh (MSAA)." if enabled else "Đã tắt hút mục tiêu thông minh (MSAA).")
 
     def _on_toggle_autostart(self) -> None:
         want = bool(self.var_autostart.get())
@@ -548,58 +1299,47 @@ class SenseHUD(PanelMixin):
             self.profile.accessibility.autostart_windows = want
         else:
             self.var_autostart.set(not want)
-        self._tell(msg)
-        self._changed()
+        self._log(msg)
 
     def _on_camera_changed(self, _event: Any = None) -> None:
         new_idx = int(self._camera_map.get(self.var_camera.get(), 0))
         if new_idx == self.profile.camera_index:
             return
         self.profile.camera_index = new_idx
-        self._changed()
         if isinstance(self.tracker, WebcamFaceTracker):
-            if not self._reopen_camera():
+            old_tracker = self.tracker
+            new_tracker = create_tracker(
+                demo_mode=False,
+                camera_index=new_idx,
+                mirror_camera=self.profile.head_mapping.mirror_camera,
+                target_fps=self.profile.head_mapping.target_fps,
+            )
+            try:
+                old_tracker.close()
+            except Exception:
+                pass
+            self.tracker = new_tracker
+            try:
+                self.tracker.start()
+            except Exception as exc:
+                self._log(translate_error_friendly(str(exc)))
                 return
-        self._tell(f"Đang dùng {self.var_camera.get()}.")
-
-    def _reopen_camera(self) -> bool:
-        """Mở lại camera theo cài đặt hiện tại."""
-        try:
-            self.tracker.close()
-        except Exception:
-            pass
-        self.tracker = create_tracker(
-            demo_mode=False,
-            camera_index=self.profile.camera_index,
-            mirror_camera=self.profile.head_mapping.mirror_camera,
-            target_fps=self.profile.head_mapping.target_fps,
-        )
-        return self._start_camera()
-
-    def _start_camera(self) -> bool:
-        """Không mở được camera thì cửa sổ vẫn chạy, nói rõ lý do và cho thử lại."""
-        try:
-            self.tracker.start()
-            self._camera_error = ""
-        except Exception as exc:
-            self._camera_error = translate_error_friendly(str(exc))
-            self._log(str(exc))
-        self._refresh_status_widgets()
-        return not self._camera_error
+            self._log(f"Đã chuyển sang Camera {new_idx}.")
+        else:
+            self._log(f"Đã lưu chỉ số Camera {new_idx} (áp dụng khi chạy với webcam thật).")
 
     def _on_mic_device_changed(self, _event: Any = None) -> None:
         new_idx = int(self._mic_map.get(self.var_mic_device.get(), -1))
         if new_idx == self.profile.voice.microphone_index:
             return
         self.profile.voice.microphone_index = new_idx
-        self._tell(f"Đang dùng micro {self.var_mic_device.get()}.")
-        self._changed()
+        self._log(f"Đã chọn micro: {self.var_mic_device.get()} (mã {new_idx}).")
         if self.profile.voice.enabled:
             self._restart_voice_async()
 
     def _restart_voice_async(self) -> None:
         """Khởi động lại luồng nghe VoiceListener bất đồng bộ để áp dụng ngay micro mới."""
-        self.lbl_voice.configure(text="Đang đổi micro")
+        self.lbl_voice.configure(text="Giọng nói: Đang chuyển micro...")
 
         def _cycle_bg() -> None:
             try:
@@ -624,9 +1364,9 @@ class SenseHUD(PanelMixin):
             apply_wizard_state_to_profile(self.profile, state)
             ok, msg = set_autostart_enabled(state.autostart_windows)
             if not ok:
-                self._tell(msg)
-            self._apply_loaded_profile(self.profile, "Xong rồi. Thử hái vài quả cho quen tay nhé.")
-            self._save_profile_safe("onboarding_wizard")
+                self._log(msg)
+            self._apply_loaded_profile(self.profile, "Đã hoàn tất thiết lập lần đầu (Onboarding Wizard).")
+            self._save_profile_safe("onboarding_wizard", announce=True)
 
         self._wizard = OnboardingWizardDialog(
             self.root,
@@ -635,23 +1375,15 @@ class SenseHUD(PanelMixin):
             on_start_head_calib=self._start_head_calibration,
             on_start_ear_calib=self._start_ear_calibration,
             on_close=lambda: setattr(self, "_wizard", None),
-            on_downloaded=self._on_model_downloaded,
         )
-
-    def _on_model_downloaded(self, model_id: str) -> None:
-        """Dùng ngay tệp vừa tải, khỏi phải mở lại chương trình."""
-        if model_id == "vosk_vn_small" and self.profile.voice.enabled:
-            self._restart_voice_async()
-        elif model_id == "face_landmarker" and isinstance(self.tracker, WebcamFaceTracker):
-            self._reopen_camera()
 
     def _hide_to_tray(self) -> None:
         if self.tray is None or not self.tray.is_running:
-            self._tell("Máy này chưa có khay hệ thống để thu xuống.")
+            self._log("Khay hệ thống chưa sẵn sàng trên môi trường này.")
             return
         self._window_visible = False
         self.root.withdraw()
-        self.tray.show_balloon("SENSE vẫn đang chạy", "Nhấp đúp vào biểu tượng ở khay để mở lại.")
+        self.tray.show_balloon("SENSE v5.1", "SENSE vẫn đang chạy nền. Nhấp đúp icon khay để mở lại.")
 
     def _show_from_tray(self) -> None:
         self._window_visible = True
@@ -685,7 +1417,7 @@ class SenseHUD(PanelMixin):
     def _sync_voice_async(self, want_enabled: bool) -> None:
         """Bật/tắt VoiceListener bất đồng bộ để không bao giờ làm đơ main thread Tkinter 1 giây."""
         if not want_enabled:
-            self.lbl_voice.configure(text="Đang tắt micro")
+            self.lbl_voice.configure(text="Giọng nói: Đang tắt micro...")
 
             def _stop_bg() -> None:
                 try:
@@ -697,41 +1429,34 @@ class SenseHUD(PanelMixin):
             threading.Thread(target=_stop_bg, daemon=True, name="sense-voice-stop").start()
         else:
             self.voice.start()
-            self.lbl_voice.configure(text=self.voice.status_message)
+            self.lbl_voice.configure(text=f"Giọng nói: {self.voice.status_message}")
 
-    def _choose_preset(self, pid: str) -> None:
-        had_voice = self.profile.voice.enabled
-        if not apply_profile_preset(self.profile, pid, preserve_name=True):
+    def _apply_selected_preset(self) -> None:
+        label = self.var_preset.get()
+        pid = self._preset_map.get(label)
+        if not pid or not apply_profile_preset(self.profile, pid, preserve_name=True):
             return
         self._sync_smoother_from_profile()
         self.dwell.reset()
-        self._base_dwell_hold_sec = self.profile.dwell.hold_sec
-        self._sync_dwell_hold()
+        self.scale_dwell.set(self.profile.dwell.hold_sec)
+        self.lbl_dwell_sec.configure(text=f"Dwell: {self.profile.dwell.hold_sec:.2f}s")
         self.var_mic.set(self.profile.voice.enabled)
-        if self.profile.voice.enabled != had_voice:
-            self._sync_voice_async(self.profile.voice.enabled)
+        self._sync_voice_async(self.profile.voice.enabled)
         self.audio.play("calib_step")
-        self._tell(f"Đã đổi sang kiểu {PROFILE_PRESETS[pid][0].lower()}.")
-        self._changed()
+        self._log(
+            f"Đã áp dụng preset '{label}' (cutoff={self.profile.filter.min_cutoff}, dwell={self.profile.dwell.hold_sec}s, mic={'BẬT' if self.profile.voice.enabled else 'TẮT'})."
+        )
 
-    def _nudge_dwell(self, step: float) -> None:
-        self._set_dwell_hold(self._base_dwell_hold_sec + step)
+    def _on_dwell_hold_change(self, val_str: str) -> None:
+        try:
+            sec = round(float(val_str), 2)
+        except ValueError:
+            return
+        self.profile.dwell.hold_sec = sec
+        self.lbl_dwell_sec.configure(text=f"Dwell: {sec:.2f}s")
 
-    def _set_dwell_hold(self, sec: float) -> None:
-        self._base_dwell_hold_sec = self.profile.dwell.hold_sec = max(0.35, min(3.0, round(sec, 2)))
-        self.dwell.reset()
-        self._sync_dwell_hold()
-        self._changed()
-
-    def _sync_dwell_hold(self) -> None:
-        """Đưa mức giữ mới tới mọi bảng nổi và chữ trên màn hình."""
-        self.mini_dock.dwell_hold_sec = self.virtual_keyboard.dwell_hold_sec = self._panel_hold()
-        self.speak_board.dwell_hold_sec = max(0.6, self.profile.dwell.hold_sec)
-        self.fruit_game.pick_hold = self.profile.dwell.hold_sec
-        self._refresh_dwell_words()
-
-    def _toggle_dry_run(self) -> None:
-        want_dry = not self.controller.dry_run
+    def _on_toggle_dry_run(self) -> None:
+        want_dry = bool(self.var_dry_run.get())
         self.profile.dry_run = want_dry
         self.controller.set_dry_run(want_dry, grace_sec=self.profile.safety.live_grace_sec)
         self.smoother.reset()
@@ -741,22 +1466,18 @@ class SenseHUD(PanelMixin):
         self.radial_menu.close()
         self.zoom_lens.hide()
         self._refresh_status_widgets()
-        self._tell(
-            "Đang tập, chuột thật đứng yên."
-            if self.controller.dry_run
-            else "SENSE đang điều khiển chuột thật. Cầm chuột lên là SENSE nhường ngay."
-        )
-        self._changed()
+        mode = "DRY-RUN (an toàn)" if self.controller.dry_run else "LIVE (chuột thật Windows)"
+        self._log(f"Chuyển sang chế độ: {mode}")
 
     def _on_toggle_pose_mode(self) -> None:
         self.profile.head_mapping.mode = "pose_6dof" if self.var_pose_6dof.get() else "nose_2d"
         self.smoother.reset()
-        self._changed()
+        self._log(f"Chế độ ánh xạ đầu: {self.profile.head_mapping.mode}")
 
     def _on_toggle_overlay(self) -> None:
         enabled = bool(self.var_overlay.get())
         self.overlay.set_enabled(enabled)
-        self._changed()
+        self._log(f"Vòng Dwell nổi (Click-through): {'BẬT' if enabled else 'TẮT'}")
 
     def _on_toggle_audio(self) -> None:
         enabled = bool(self.var_audio.get())
@@ -764,24 +1485,23 @@ class SenseHUD(PanelMixin):
         self.audio.set_enabled(enabled)
         if enabled:
             self.audio.play("click")
-        self._changed()
+        self._log(f"Âm báo Earcons: {'BẬT' if enabled else 'TẮT'}")
 
     def _on_toggle_mic(self) -> None:
         enabled = bool(self.var_mic.get())
         self.profile.voice.enabled = enabled
         self._sync_voice_async(enabled)
-        self._changed()
+        self._log(f"Micro giọng nói: {'BẬT' if enabled else 'TẮT'}")
 
     def _on_toggle_auto_recenter(self) -> None:
         enabled = bool(self.var_auto_recenter.get())
         self.profile.head_mapping.auto_recenter_enabled = enabled
-        self._changed()
+        self._log(f"Tự thích nghi định tâm chống trôi tư thế: {'BẬT' if enabled else 'TẮT'}")
 
     def _on_toggle_virtual_screen(self) -> None:
         use_vs = bool(self.var_virtual_screen.get())
         self.profile.head_mapping.use_virtual_screen = use_vs
         self._refresh_screen_bounds(force_log=True)
-        self._changed()
 
     def _refresh_screen_bounds(self, force_log: bool = False) -> None:
         monitors = self.controller.refresh_monitors()
@@ -802,13 +1522,13 @@ class SenseHUD(PanelMixin):
                     self.overlay.set_dpi_scale(mon.dpi_scale)
                 if self.mini_dock.is_visible:
                     self.mini_dock.show((ox, oy, w, h))
-            where = "mọi màn hình" if self.profile.head_mapping.use_virtual_screen else f"màn hình {self.monitor_warper.active_index + 1}"
-            self._log(f"Con trỏ đi trong {where}, {w} x {h} điểm.")
+            tag = "Đa màn hình (Virtual)" if self.profile.head_mapping.use_virtual_screen else f"Màn #{self.monitor_warper.active_index + 1}"
+            self._log(f"Vùng màn hình: {tag} ({ox},{oy} {w}x{h})")
 
     def _warp_next_monitor(self) -> None:
         mon = self.monitor_warper.warp_next()
         if mon is None or len(self.monitor_warper.monitors) <= 1:
-            self._tell("Máy chỉ đang nối một màn hình.")
+            self._log("Hệ thống hiện chỉ có 1 màn hình.")
             return
         self.profile.head_mapping.use_virtual_screen = False
         self.var_virtual_screen.set(False)
@@ -824,33 +1544,19 @@ class SenseHUD(PanelMixin):
         if self.mini_dock.is_visible:
             self.mini_dock.show(mon.bounds)
         self.audio.play("monitor_warp")
-        self._tell(f"Đã sang màn hình {mon.index + 1}.")
+        self._log(f"Đã chuyển nhanh sang Màn #{mon.index + 1} ({mon.width}x{mon.height}, DPI {int(mon.dpi_scale * 100)}%).")
 
     def _toggle_drag(self) -> None:
         if self._is_busy_mode_blocked():
             return
-        self.controller.execute_action("toggle_drag")
+        msg = self.controller.execute_action("toggle_drag")
         self.dwell.reset()
         if self.controller.last_action_ok:
             self.audio.play("drag_start" if self.controller.dragging else "drag_end")
         else:
             self.audio.play("warning")
         self._refresh_status_widgets()
-        self._report("toggle_drag")
-
-    def _report(self, action: str, payload: str = "") -> None:
-        """Nói lại bằng lời thường việc vừa làm."""
-        self._tell(
-            describe_action(
-                action,
-                payload,
-                ok=self.controller.last_action_ok,
-                paused=self.controller.paused,
-                blocked=self.controller.uipi_blocked,
-                dry_run=self.controller.dry_run,
-                dragging=self.controller.dragging,
-            )
-        )
+        self._log(msg)
 
     def _toggle_precision_mode(self) -> None:
         if self._is_busy_mode_blocked():
@@ -862,6 +1568,7 @@ class SenseHUD(PanelMixin):
             self.zoom_lens.hide()
         self.audio.play("precision_on" if new_state else "precision_off")
         self._refresh_status_widgets()
+        self._log(f"Chế độ Ngắm tinh (Sniper): {'BẬT (0.3x + Kính lúp)' if new_state else 'TẮT'}")
 
     def _toggle_zoom_lens(self) -> None:
         self._zoom_manual_enabled = not self._zoom_manual_enabled
@@ -871,14 +1578,15 @@ class SenseHUD(PanelMixin):
             self.zoom_lens.hide()
         self.audio.play("precision_on" if self._zoom_manual_enabled else "precision_off")
         self._refresh_status_widgets()
+        self._log(f"Kính lúp Phóng đại ({self.profile.accessibility.zoom_lens_factor:.1f}x): {'BẬT' if self._zoom_manual_enabled else 'TẮT'}")
 
     def _toggle_mini_dock(self) -> None:
         if self.mini_dock.is_visible:
             self.mini_dock.hide()
+            self._log("Đã ẩn Thanh nổi Mini-Dock.")
         else:
             self.mini_dock.show((self.origin_x, self.origin_y, self.screen_w, self.screen_h))
-        self.profile.accessibility.mini_dock_enabled = self.mini_dock.is_visible
-        self._changed()
+            self._log("Đã bật Thanh nổi Mini-Dock (không cướp focus, hỗ trợ giữ Dwell).")
         self._refresh_status_widgets()
 
     def _on_space_switch_event(self, event: Any = None) -> None:
@@ -895,7 +1603,7 @@ class SenseHUD(PanelMixin):
             self.switch_scanner.stop()
             self.virtual_keyboard.set_scan_highlight("idle", 0, 0)
             self.mini_dock.set_scan_index(None)
-            self._tell("Đã thôi quét bằng công tắc.")
+            self._log("Đã TẮT chế độ Quét Công Tắc (Switch-Scanning).")
             return
         now = time.perf_counter()
         self.switch_scanner.interval_sec = self.profile.accessibility.switch_scan_interval_sec
@@ -905,12 +1613,12 @@ class SenseHUD(PanelMixin):
             self.switch_scanner.set_row_lengths(AssistiveVirtualKeyboard.row_lengths())
             snap = self.switch_scanner.start(now, single_column=False)
             self.virtual_keyboard.set_scan_highlight(snap.phase.value, snap.row_index, snap.col_index)
-            self._tell("Các hàng phím sẽ sáng lần lượt. Nháy mắt hoặc nhấn phím cách để chọn.")
+            self._log("Đã BẬT Quét Công Tắc trên Bàn phím ảo (nhấn Space hoặc nháy mắt để chọn hàng/phím).")
         else:
             self.switch_scanner.set_row_lengths([len(self.mini_dock.buttons)])
             snap = self.switch_scanner.start(now, single_column=True)
             self.mini_dock.set_scan_index(snap.col_index)
-            self._tell("Các nút trên thanh nổi sẽ sáng lần lượt. Nháy mắt hoặc nhấn phím cách để chọn.")
+            self._log("Đã BẬT Quét Công Tắc trên Mini-Dock (nhấn Space hoặc nháy mắt để chọn nút).")
 
     def _trigger_switch_scan_select(self, now: float) -> None:
         chosen = self.switch_scanner.trigger_select(now)
@@ -953,56 +1661,12 @@ class SenseHUD(PanelMixin):
     def _toggle_virtual_keyboard(self) -> None:
         if self.virtual_keyboard.is_visible:
             self.virtual_keyboard.hide()
+            self._log("Đã ẩn Bàn phím ảo nội bộ.")
         else:
             self.radial_menu.close()
             self.scroll_ctrl.stop()
             self.virtual_keyboard.show((self.origin_x, self.origin_y, self.screen_w, self.screen_h))
-        self._refresh_status_widgets()
-
-    def _toggle_speak_board(self) -> None:
-        if self.speak_board.is_visible:
-            self.speak_board.hide()
-        else:
-            self.radial_menu.close()
-            self.scroll_ctrl.stop()
-            self.fruit_game.hide()
-            self.speak_board.show((self.origin_x, self.origin_y, self.screen_w, self.screen_h))
-        self._refresh_status_widgets()
-
-    def _toggle_fruit_game(self) -> None:
-        if self.fruit_game.is_visible:
-            self.fruit_game.hide()
-        else:
-            self.radial_menu.close()
-            self.scroll_ctrl.stop()
-            self.speak_board.hide()
-            self.fruit_game.show((self.origin_x, self.origin_y, self.screen_w, self.screen_h))
-        self._refresh_status_widgets()
-
-    def _speak(self, text: str) -> None:
-        """Đọc câu ra loa; trong lúc đó micro không nghe lệnh để khỏi hiểu nhầm chính mình."""
-
-        def started(length: float) -> None:
-            self.voice.hush(length + 0.8)
-            self._enqueue_ui("spoken", length)
-
-        self._log(f"Nói hộ: {text}")
-        self._say_aloud(text, started)
-
-    _say_aloud = staticmethod(speech.say)
-
-    def _keep_phrases(self, phrases: List[str]) -> None:
-        self.profile.accessibility.phrases = phrases
-        self._changed()
-
-    def _on_board_compose(self, on: bool) -> None:
-        """Bảng Nói hộ cần gõ câu riêng: mượn bàn phím nổi."""
-        if on and not self.virtual_keyboard.is_visible:
-            self._board_opened_keyboard = True
-            self.virtual_keyboard.show((self.origin_x, self.origin_y, self.screen_w, self.screen_h))
-        elif not on and self._board_opened_keyboard:
-            self._board_opened_keyboard = False
-            self.virtual_keyboard.hide()
+            self._log("Đã mở Bàn phím ảo nội bộ tiếng Việt (miễn nhiễm UIPI, hỗ trợ Dwell).")
         self._refresh_status_widgets()
 
     def _on_mini_dock_action(self, action_id: str) -> None:
@@ -1019,53 +1683,27 @@ class SenseHUD(PanelMixin):
         if action_id == "recenter_pose":
             self._recenter_head()
             return
-        self._dispatch_high_level_action(action_id)
+        self._dispatch_high_level_action(action_id, source_tag="MiniDock")
 
     def _on_vk_type_text(self, text: str) -> None:
-        if self.speak_board.composing:
-            self.speak_board.type_text(text)
-            self.audio.play("click")
-            return
-        self.controller.execute_action("type_text", text)
-        self._typed()
+        msg = self.controller.execute_action("type_text", text)
+        self.audio.play("click" if self.controller.last_action_ok else "warning")
+        self._log(f"VirtualKB -> {msg}")
 
     def _on_vk_action(self, action_id: str) -> None:
-        if self.speak_board.composing:
-            if action_id == "backspace":
-                self.speak_board.erase(1)
-            elif action_id == "delete_word":
-                self.speak_board.erase_word()
-            self.audio.play("click")
-            return
-        self.controller.execute_action(action_id)
-        self._typed()
-
-    def _on_vk_replace(self, count: int, text: str) -> None:
-        """Từ gợi ý: xóa phần đang gõ rồi gõ cả từ."""
-        if self.speak_board.composing:
-            self.speak_board.erase(count)
-            self.speak_board.type_text(text)
-            self.audio.play("click")
-            return
-        if count > 0:
-            self.controller.execute_action("delete_chars", str(count))
-        self.controller.execute_action("type_text", text)
-        self._typed()
-
-    def _typed(self) -> None:
-        # Không ghi chữ đã gõ vào nhật ký: đó có thể là mật khẩu.
+        msg = self.controller.execute_action(action_id)
         self.audio.play("click" if self.controller.last_action_ok else "warning")
-        if not self.controller.last_action_ok:
-            self._report("type_text")
+        self._log(f"VirtualKB -> {msg}")
 
     def _toggle_scroll_mode(self) -> None:
         if self.scroll_ctrl.active:
             self.scroll_ctrl.stop()
             self.smoother.reset()
             self.audio.play("scroll_off")
+            self._log("Đã TẮT chế độ Cuộn mượt bằng đầu.")
         else:
             if self._is_busy_mode_blocked():
-                self._tell("Đang nghỉ hoặc đang căn chỉnh nên chưa cuộn được.")
+                self._log("Không bật Cuộn đầu khi đang tạm dừng hoặc hiệu chuẩn.")
                 return
             anchor_p = 0.0
             anchor_y = None
@@ -1086,6 +1724,7 @@ class SenseHUD(PanelMixin):
             )
             self.dwell.reset()
             self.audio.play("scroll_on")
+            self._log("Đã BẬT Cuộn mượt bằng đầu (gật lên/xuống; quay ngang mạnh, giữ yên 2.8s hoặc nháy mắt để thoát).")
         self._refresh_status_widgets()
 
     def _toggle_radial_menu(self) -> None:
@@ -1093,17 +1732,18 @@ class SenseHUD(PanelMixin):
             self.radial_menu.close()
             self._restore_radial_precision()
             self._refresh_status_widgets()
+            self._log("Đã đóng Menu nhanh.")
             return
         if self._is_busy_mode_blocked():
-            self._tell("Đang nghỉ hoặc đang căn chỉnh nên chưa mở menu được.")
+            self._log("Không mở Menu nhanh khi đang tạm dừng hoặc hiệu chuẩn.")
             return
         self.controller.release_all_inputs()
         self.scroll_ctrl.stop()
         self.dwell.reset()
         self.overlay.hide()
         self.zoom_lens.hide()
-        for panel in self._panels:
-            panel.clear_hover()
+        self.mini_dock.clear_hover()
+        self.virtual_keyboard.clear_hover()
 
         # Tạm tắt Sniper Mode khi mở Radial để người dùng không phải quay đầu gấp 3.3x
         self._precision_before_radial = self.smoother.precision_active
@@ -1142,6 +1782,7 @@ class SenseHUD(PanelMixin):
             open_cursor_pos=self._last_cursor_xy,
         )
         self.audio.play("radial_open")
+        self._log(f"Đã mở Menu nhanh 2.0 (ngữ cảnh: {self.radial_menu.current_page}).")
 
     def _on_radial_select(self, action_id: str) -> None:
         if self._precision_before_radial and action_id != "precision_toggle":
@@ -1154,10 +1795,10 @@ class SenseHUD(PanelMixin):
             self._last_cursor_xy = (self.radial_menu.anchor_x, self.radial_menu.anchor_y)
             self.smoother.reset()
             self._post_radial_freeze_until = time.perf_counter() + 0.22
-        self._dispatch_high_level_action(action_id)
+        self._dispatch_high_level_action(action_id, source_tag="RadialMenu")
 
-    def _apply_pause_state(self, want_pause: bool, preserve_blink_latches: bool = False) -> None:
-        self.controller.execute_action("pause" if want_pause else "resume")
+    def _apply_pause_state(self, want_pause: bool, preserve_blink_latches: bool = False) -> str:
+        msg = self.controller.execute_action("pause" if want_pause else "resume")
         self._away_paused = False
         self.scroll_ctrl.stop()
         self.radial_menu.close()
@@ -1169,21 +1810,20 @@ class SenseHUD(PanelMixin):
         self.blink.reset(preserve_latches=preserve_blink_latches)
         self.audio.play("pause" if self.controller.paused else "resume")
         self._refresh_status_widgets()
-        self._log("Tạm dừng." if self.controller.paused else "Tiếp tục.")
+        return msg
 
     def _toggle_pause(self, preserve_blink_latches: bool = False) -> None:
         if self._away_paused and not self.controller.paused:
-            self._apply_pause_state(False, preserve_blink_latches=preserve_blink_latches)
+            msg = self._apply_pause_state(False, preserve_blink_latches=preserve_blink_latches)
+            self._log(msg)
             return
-        self._apply_pause_state(not self.controller.paused, preserve_blink_latches=preserve_blink_latches)
+        msg = self._apply_pause_state(not self.controller.paused, preserve_blink_latches=preserve_blink_latches)
+        self._log(msg)
 
     def _recenter_head(self) -> None:
-        if self._camera_error:
-            self._reopen_camera()
-            return
         tel = self._last_tel
         if tel is None or not tel.face_detected:
-            self._tell("Chưa thấy khuôn mặt nên chưa lấy giữa được.")
+            self._log("Chưa nhận diện được khuôn mặt để định tâm.")
             return
         if tel.pose_valid and tel.yaw_deg is not None and tel.pitch_deg is not None:
             self.mapper.recenter_pose(
@@ -1196,21 +1836,17 @@ class SenseHUD(PanelMixin):
             self.smoother.reset()
             self._save_profile_safe("recenter", backup=True)
             self.audio.play("calib_step")
-            self._tell("Hướng bạn đang nhìn giờ là giữa màn hình.")
+            self._log(
+                f"Đã định tâm 6-DOF + Iris tại Yaw={tel.yaw_deg:+.1f}°, Pitch={tel.pitch_deg:+.1f}°, Z={tel.tz_mm:.0f}mm."
+            )
         else:
-            self._tell("Hình chưa đủ rõ, thử lại sau một giây nhé.")
-
-    def _calib_words(self) -> Tuple[str, str]:
-        """Lời hướng dẫn cho đúng thời điểm đang căn chỉnh."""
-        part = (time.perf_counter() - self._calib_started) / self.HEAD_CALIB_SEC
-        step = max(0, min(3, int(part * 4)))
-        return self.HEAD_CALIB_STEPS[step], "Tới mức bạn thấy thoải mái thôi. Vành gương đầy là xong."
+            self._log("Tư thế 6-DOF chưa sẵn sàng ở khung hình này.")
 
     def _start_head_calibration(self) -> None:
         if self._calibrating_head:
             return
         if self.ear_calibrator.active:
-            self._tell("Đang căn chỉnh nháy mắt, xong rồi hãy làm tiếp phần này.")
+            self._log("Đang hiệu chuẩn mắt EAR — hãy hoàn tất hoặc hủy trước khi hiệu chuẩn đầu.")
             return
         self.controller.release_all_inputs()
         self.scroll_ctrl.stop()
@@ -1222,14 +1858,15 @@ class SenseHUD(PanelMixin):
         self._calib_yaws.clear()
         self._calib_pitches.clear()
         self._calib_tzs.clear()
-        self._calib_started = time.perf_counter()
-        self._open_tab("dieu_khien")
+        self.btn_calib.configure(text="Đang quay đầu 4 góc...")
         self.audio.play("calib_step")
-        self._head_calib_after_id = self.root.after(int(self.HEAD_CALIB_SEC * 1000), self._finish_head_calibration)
+        self._log("Hiệu chuẩn đầu (4s): quay đầu nhẹ lần lượt sang Trái, Phải, Lên, Xuống.")
+        self._head_calib_after_id = self.root.after(4000, self._finish_head_calibration)
 
     def _finish_head_calibration(self) -> None:
         self._head_calib_after_id = None
         self._calibrating_head = False
+        self.btn_calib.configure(text="Hiệu chuẩn đầu (4s)")
         pose_ok = False
         if len(self._calib_yaws) >= 10:
             pose_ok = self.mapper.calibrate_pose_from_samples(
@@ -1245,18 +1882,29 @@ class SenseHUD(PanelMixin):
             self.smoother.reset()
             self._save_profile_safe("head_calibration", backup=True)
             self.audio.play("calib_ok")
-            self._tell("Xong. Con trỏ giờ đi hết màn hình theo đúng tầm xoay của bạn.")
+            if pose_ok:
+                self._log(
+                    f"Đã lưu hiệu chuẩn 6-DOF: Yaw=[{self.mapper.cfg.yaw_min_deg:+.1f}°, {self.mapper.cfg.yaw_max_deg:+.1f}°], "
+                    f"Pitch=[{self.mapper.cfg.pitch_min_deg:+.1f}°, {self.mapper.cfg.pitch_max_deg:+.1f}°]"
+                )
+            else:
+                self._log(
+                    f"Đã lưu hiệu chuẩn 2D: X=[{self.mapper.cfg.x_min:.2f}, {self.mapper.cfg.x_max:.2f}], "
+                    f"Y=[{self.mapper.cfg.y_min:.2f}, {self.mapper.cfg.y_max:.2f}]"
+                )
         else:
             self.audio.play("calib_fail")
-            self._tell("Không thấy khuôn mặt đủ lâu nên giữ nguyên như cũ. Thử lại khi đủ sáng nhé.")
+            self._log("Chưa đủ mẫu khuôn mặt để hiệu chuẩn đầu.")
 
     def _start_ear_calibration(self) -> None:
         if self._calibrating_head:
-            self._tell("Đang căn chỉnh độ rộng xoay đầu, chờ vài giây nhé.")
+            self._log("Đang hiệu chuẩn đầu 4s — vui lòng đợi xong trước khi hiệu chuẩn EAR.")
             return
         if self.ear_calibrator.active:
             self.ear_calibrator.cancel()
-            self._ear_done("Đã thôi căn chỉnh nháy mắt.")
+            self.btn_ear_calib.configure(text="Hiệu chuẩn mắt EAR", bg="#6d28d9", activebackground="#5b21b6")
+            self.lbl_ear_wizard.configure(text="Đã hủy hiệu chuẩn mắt EAR.", fg="#cbd5e1")
+            self._log("Đã hủy phiên hiệu chuẩn mắt EAR.")
             return
 
         self.controller.release_all_inputs()
@@ -1269,25 +1917,23 @@ class SenseHUD(PanelMixin):
         self.dwell.reset()
         self.blink.reset()
         self.audio.play("calib_step")
-        self.btn_ear_calib.dress("stop", "Thôi căn chỉnh")
-        self._ear_words = status.message
-        self._open_tab("dieu_khien")
-
-    def _ear_done(self, words: str) -> None:
-        self.btn_ear_calib.dress("plain", "Nháy mắt")
-        self._tell(words)
+        self.btn_ear_calib.configure(text="Hủy hiệu chuẩn EAR", bg="#b45309", activebackground="#92400e")
+        self.lbl_ear_wizard.configure(text=status.message, fg="#facc15")
+        self._log("Bắt đầu tự động hiệu chuẩn EAR: mở mắt tự nhiên 3 giây, sau đó nháy cả 2 mắt 3 lần.")
 
     def _toggle_dictation_mode(self) -> None:
         self.voice.set_dictation_mode(not self.voice.dictation_mode)
 
-    def _dispatch_high_level_action(self, action: str, payload: str = "", source_tag: str = "") -> None:
+    def _dispatch_high_level_action(self, action: str, payload: str = "", source_tag: str = "Voice") -> None:
         if action in ("dictation_on", "dictation_off"):
             return
         if action == "pause":
-            self._apply_pause_state(True)
+            msg = self._apply_pause_state(True)
+            self._log(f"{source_tag} -> {msg}")
             return
         if action == "resume":
-            self._apply_pause_state(False)
+            msg = self._apply_pause_state(False)
+            self._log(f"{source_tag} -> {msg}")
             return
         if action == "recenter_pose":
             self._recenter_head()
@@ -1297,12 +1943,6 @@ class SenseHUD(PanelMixin):
             return
         if action == "virtual_keyboard":
             self._toggle_virtual_keyboard()
-            return
-        if action == "speak_board":
-            self._toggle_speak_board()
-            return
-        if action == "fruit_game":
-            self._toggle_fruit_game()
             return
         if action == "mini_dock_toggle":
             self._toggle_mini_dock()
@@ -1325,20 +1965,20 @@ class SenseHUD(PanelMixin):
 
         # Chặn các lệnh chuột/gõ chữ khi đang hiệu chuẩn đầu/mắt
         if self._calibrating_head or self.ear_calibrator.active:
-            self._tell("Đang căn chỉnh nên chưa làm việc khác.")
+            self._log(f"Bỏ qua {source_tag} '{action}' vì đang hiệu chuẩn.")
             return
 
         if action == "type_text":
-            self.controller.execute_action("type_text", str(payload))
+            result = self.controller.execute_action("type_text", str(payload))
             if not self.controller.last_action_ok:
                 # Báo VoiceEngine hoàn tác chunk vừa ghi vào shadow history vì OS không gõ được (paused/UIPI)
                 if hasattr(self.voice, "rollback_last_dictation_chunk"):
                     self.voice.rollback_last_dictation_chunk()
                 self.audio.play("warning")
-            self._report("type_text", str(payload))
+            self._log(f"Dictation -> {result}")
             return
 
-        self.controller.execute_action(str(action), str(payload))
+        result = self.controller.execute_action(str(action), str(payload))
         ok = self.controller.last_action_ok
         if ok and action in ("left_click", "double_click", "right_click") and self.smoother.precision_active:
             self.smoother.set_precision_mode(False)
@@ -1362,7 +2002,7 @@ class SenseHUD(PanelMixin):
             if earcon:
                 self.audio.play(earcon)
         self._refresh_status_widgets()
-        self._report(str(action), str(payload))
+        self._log(f"{source_tag} '{payload or action}' -> {result}")
 
     def _drain_ui_queue(self) -> None:
         """Xử lý an toàn mọi sự kiện từ các luồng nền trên main thread của Tkinter."""
@@ -1375,19 +2015,22 @@ class SenseHUD(PanelMixin):
             processed += 1
 
             if ev_type == "voice_status":
-                self.lbl_voice.configure(text=str(data))
+                self.lbl_voice.configure(text=f"Giọng nói: {data}")
             elif ev_type == "voice_partial":
-                self._show_heard(str(data), final=False)
-            elif ev_type == "spoken":
-                if float(data) <= 0.0:
-                    self.speak_board.note(speech.NO_VOICE)
+                preview = str(data) if len(str(data)) <= 48 else f"...{str(data)[-45:]}"
+                self.lbl_partial.configure(text=f"Nghe trực tiếp: {preview}", fg="#38bdf8")
             elif ev_type == "dictation_mode":
-                self._show_dictation(bool(data))
-                self._tell("Nói gì gõ nấy. Nói Tắt gõ chữ để thôi." if data else "Đang nghe lệnh.")
+                enabled = bool(data)
+                if enabled:
+                    self.btn_dictation.configure(text="Chế độ: GÕ CHỮ", bg="#6d28d9", activebackground="#5b21b6", fg="#ffffff")
+                    self._log("Đã BẬT chế độ Đọc chính tả gõ chữ (nói 'tắt gõ chữ' để thoát).")
+                else:
+                    self.btn_dictation.configure(text="Chế độ: LỆNH", bg="#1e293b", activebackground="#334155", fg="#7dd3fc")
+                    self._log("Đã chuyển về chế độ Lệnh điều khiển.")
             elif ev_type == "voice_action":
                 action, payload = data
-                self._show_heard(str(payload), final=True)
-                self._dispatch_high_level_action(str(action), str(payload))
+                self.lbl_partial.configure(text=f"Vừa nhận: {str(payload)[:48]}", fg="#94a3b8")
+                self._dispatch_high_level_action(str(action), str(payload), source_tag="Voice")
             elif ev_type == "tray_toggle_window":
                 self._toggle_window_visibility()
             elif ev_type == "tray_toggle_pause":
@@ -1410,7 +2053,7 @@ class SenseHUD(PanelMixin):
                 if self._running and self.profile.voice.enabled:
                     self.voice.cfg = self.profile.voice
                     self.voice.start()
-                    self.lbl_voice.configure(text=self.voice.status_message)
+                    self.lbl_voice.configure(text=f"Giọng nói: {self.voice.status_message}")
 
     def _send_text_voice(self) -> None:
         phrase = self.entry_voice.get().strip()
@@ -1419,7 +2062,7 @@ class SenseHUD(PanelMixin):
         matched = self.voice.inject_text(phrase)
         self._drain_ui_queue()
         if not matched:
-            self._tell(f"Chưa có lệnh nào tên {phrase}.")
+            self._log(f"Không khớp lệnh cho câu: '{phrase}'")
 
     def _tick(self) -> None:
         self._tick_after_id = None
@@ -1428,7 +2071,7 @@ class SenseHUD(PanelMixin):
         try:
             self._tick_body()
         except Exception as exc:
-            self._log(f"Lỗi: {exc}")
+            self._log(f"[Lỗi vòng lặp] {exc}")
         finally:
             if self._running and self._tick_after_id is None:
                 # Nhịp 60Hz (~16ms) giúp khớp mượt webcam 30–60 FPS trên Windows timer 15.6ms
@@ -1473,27 +2116,45 @@ class SenseHUD(PanelMixin):
             )
             if wsnap.break_due and not self._was_break_due:
                 self.audio.play("wellness")
-                self._tell("Mắt làm việc lâu rồi. Nhìn ra xa chừng hai mươi giây nhé.")
+                self._log("Nhắc sức khỏe 20-20-20: hãy nhìn xa 6m trong 20 giây để giảm mỏi mắt!")
             self._was_break_due = wsnap.break_due
 
-        self._ever_seen = self._ever_seen or tel.face_detected
-        self._paint_mirror(tel, wall_now)
-        if (wall_now - self._last_label_update_ts) >= 0.10:
+        # Throttle cập nhật nhãn text xuống ~10Hz (tiết kiệm >60% tải Tcl/Tkinter)
+        update_labels = (wall_now - self._last_label_update_ts) >= 0.10
+        if update_labels:
             self._last_label_update_ts = wall_now
-            source = str(tel.source)
-            problem = self._camera_error
-            if source.startswith("webcam-err"):
-                problem = translate_error_friendly(source)
-            elif source == "webcam-reconnecting":
-                problem = "Camera vừa bị rút ra. Đang nối lại."
-            self._show_state(tel, wall_now, frame_age_sec, self._was_override_active, problem)
-            if self._wizard is not None:
-                measuring = self._calibrating_head or self.ear_calibrator.active
-                self._wizard.guide(self.lbl_state.cget("text") if self._calibrating_head else self._ear_words if measuring else self.lbl_note.cget("text"))
-            self.lbl_source.configure(
-                text=problem or ("Đang thấy khuôn mặt bạn." if tel.face_detected else "Camera đang chạy, chưa thấy khuôn mặt.")
+            pose_label = f"6-DOF ({tel.pose_solver})" if tel.pose_valid else "2D-nose"
+            src_text = (
+                translate_error_friendly(tel.source)
+                if str(tel.source).startswith("webcam-err")
+                else tel.source
             )
-            self.lbl_wellness.configure(text=self.wellness.snapshot.summary_vi)
+            self.lbl_source.configure(
+                text=f"Nguồn: {src_text} | Mặt: {'OK' if tel.face_detected else 'Không thấy'} | {pose_label}"
+            )
+            q_score = getattr(tel, "quality_score", 100)
+            q_hint = getattr(tel, "quality_hint", "")
+            quality_msg = f"Điểm: {q_score}/100 | FPS: {tel.fps:4.1f} | Err: {tel.reprojection_error_px:4.1f}px"
+            quality_fg = "#94a3b8"
+            if frame_age_sec > self.profile.dwell.stale_frame_sec:
+                quality_msg += f" | ⚠ Camera chậm ({frame_age_sec:.1f}s)"
+                quality_fg = "#f87171"
+            elif tel.tracking_quality == "too-close":
+                quality_msg += " | ⚠ QUÁ GẦN camera (<32cm)"
+                quality_fg = "#fbbf24"
+            elif tel.tracking_quality == "too-far":
+                quality_msg += " | ⚠ QUÁ XA camera (>98cm)"
+                quality_fg = "#fbbf24"
+            elif tel.tracking_quality == "noisy-pose":
+                quality_msg += " | ⚠ Ánh sáng/lóa kính"
+                quality_fg = "#fb923c"
+            elif q_hint:
+                quality_msg += f" | {q_hint}"
+            self.lbl_quality.configure(text=quality_msg, fg=quality_fg)
+
+            ws = self.wellness.snapshot
+            w_fg = "#fbbf24" if (ws.break_due or ws.dry_eye_warning or ws.neck_strain_warning or ws.too_close_warning) else "#86efac"
+            self.lbl_wellness.configure(text=ws.summary_vi, fg=w_fg)
 
         if not tel.face_detected:
             self._face_back_since = None
@@ -1520,12 +2181,12 @@ class SenseHUD(PanelMixin):
                 self.radial_menu.close()
                 if self.ear_calibrator.active:
                     self.ear_calibrator.cancel()
-                    self._ear_done("Không thấy mặt nữa nên thôi căn chỉnh.")
+                    self.btn_ear_calib.configure(text="Hiệu chuẩn mắt EAR", bg="#6d28d9", activebackground="#5b21b6")
                 self.audio.play("away_pause")
                 self._refresh_status_widgets()
-                self._log("Không thấy bạn, SENSE tạm nghỉ.")
+                self._log(f"Không thấy khuôn mặt quá {away_limit:.1f}s -> tự tạm nghỉ (AWAY).")
 
-            self._last_dwell_prog = 0.0
+            self.dwell_bar["value"] = 0
             if self._away_paused:
                 cx, cy = self.controller.get_cursor_pos()
                 self.overlay.update(
@@ -1548,7 +2209,7 @@ class SenseHUD(PanelMixin):
                     self._face_back_since = wall_now
                 if (wall_now - self._face_back_since) < 0.55:
                     self.dwell.reset()
-                    self._last_dwell_prog = 0.0
+                    self.dwell_bar["value"] = 0
                     cx, cy = self.controller.get_cursor_pos()
                     self.overlay.update(
                         cursor_x=cx,
@@ -1566,10 +2227,10 @@ class SenseHUD(PanelMixin):
                 self.blink.reset()
                 self.audio.play("resume")
                 self._refresh_status_widgets()
-                self._log("Đã thấy bạn, SENSE chạy tiếp.")
+                self._log("Khuôn mặt đã quay lại ổn định -> tiếp tục điều khiển.")
             else:
                 self.dwell.reset()
-                self._last_dwell_prog = 0.0
+                self.dwell_bar["value"] = 0
                 if is_new_frame:
                     blink_act = self.blink.update(
                         tel.left_ear, tel.right_ear, frame_ts, pitch_deg=tel.pitch_deg, yaw_deg=tel.yaw_deg
@@ -1589,7 +2250,23 @@ class SenseHUD(PanelMixin):
 
         self._had_face = True
 
-        # Căn chỉnh độ rộng xoay đầu
+        if update_labels:
+            l_thr = self.profile.blink.left_ear_threshold or self.profile.blink.ear_threshold
+            r_thr = self.profile.blink.right_ear_threshold or self.profile.blink.ear_threshold
+            self.lbl_ear.configure(
+                text=f"EAR Trái: {tel.left_ear:.3f} (<{l_thr:.3f}) | Phải: {tel.right_ear:.3f} (<{r_thr:.3f})"
+            )
+            if tel.pose_valid and tel.yaw_deg is not None and tel.pitch_deg is not None and tel.roll_deg is not None:
+                self.lbl_pose.configure(
+                    text=(
+                        f"6-DOF: Yaw {tel.yaw_deg:+5.1f}° | Pitch {tel.pitch_deg:+5.1f}° | "
+                        f"Roll {tel.roll_deg:+5.1f}° | Z {tel.tz_mm:4.0f}mm"
+                    )
+                )
+            else:
+                self.lbl_pose.configure(text="6-DOF: đang dùng fallback 2D (nose)")
+
+        # Hiệu chuẩn đầu 4s
         if self._calibrating_head:
             if is_new_frame:
                 self._calib_xs.append(tel.head_x)
@@ -1599,8 +2276,12 @@ class SenseHUD(PanelMixin):
                     self._calib_pitches.append(tel.pitch_deg)
                     if tel.tz_mm > 150.0:
                         self._calib_tzs.append(tel.tz_mm)
+                raw_x, raw_y = self.mapper.map_telemetry(tel)
+                rx = ((raw_x - self.origin_x) / max(1, self.screen_w)) * self._radar_w
+                ry = ((raw_y - self.origin_y) / max(1, self.screen_h)) * self._radar_h
+                self.radar.coords(self.radar_dot, rx - 6, ry - 6, rx + 6, ry + 6)
             self.dwell.reset()
-            self._last_dwell_prog = 0.0
+            self.dwell_bar["value"] = 0
             return
 
         # Hiệu chuẩn EAR 2 pha
@@ -1610,23 +2291,27 @@ class SenseHUD(PanelMixin):
                 st = self.ear_calibrator.update(tel.left_ear, tel.right_ear, frame_ts)
                 if st.phase != prev_phase and st.phase == CalibrationPhase.BLINKS:
                     self.audio.play("calib_step")
-                self._ear_words = st.message
+                self.lbl_ear_wizard.configure(text=st.message, fg="#facc15")
                 if st.phase == CalibrationPhase.COMPLETED and st.result is not None:
                     st.result.apply_to_config(self.profile.blink)
                     self.blink.reset()
                     self._save_profile_safe("ear_calibration", backup=True)
                     self.audio.play("calib_ok")
-                    self._ear_done(st.message)
+                    self.btn_ear_calib.configure(text="Hiệu chuẩn mắt EAR", bg="#6d28d9", activebackground="#5b21b6")
+                    self.lbl_ear_wizard.configure(text=st.message, fg="#4ade80")
+                    self._log(f"EAR -> {st.message}")
                 elif st.phase == CalibrationPhase.FAILED:
                     self.audio.play("calib_fail")
-                    self._ear_done(st.message)
-            self._last_dwell_prog = 0.0
+                    self.btn_ear_calib.configure(text="Hiệu chuẩn mắt EAR", bg="#6d28d9", activebackground="#5b21b6")
+                    self.lbl_ear_wizard.configure(text=st.message, fg="#f87171")
+                    self._log(f"EAR lỗi -> {st.message}")
+            self.dwell_bar["value"] = 0
             return
 
         # PAUSED: chỉ cho phép nhắm giữ 2 mắt để mở lại
         if self.controller.paused:
             self.dwell.reset()
-            self._last_dwell_prog = 0.0
+            self.dwell_bar["value"] = 0
             self.zoom_lens.hide()
             if is_new_frame:
                 blink_act = self.blink.update(
@@ -1650,13 +2335,14 @@ class SenseHUD(PanelMixin):
         if is_new_frame and self.profile.head_mapping.mouth_scroll_toggle_enabled and not self.radial_menu.is_open:
             mouth_act = self.mouth_gesture.update(tel.mouth_mar, frame_ts, enabled=True)
             if mouth_act:
-                self._dispatch_high_level_action(mouth_act)
+                self._dispatch_high_level_action(mouth_act, source_tag="MouthMAR")
 
         # Chế độ Cuộn mượt bằng đầu: kiểm tra Manual Override & không chạy smoother.update() để thoát không giật con trỏ
         if self.scroll_ctrl.active:
             if self.controller.poll_manual_override_only(wall_now):
                 self._toggle_scroll_mode()
                 self._refresh_status_widgets(override_active=True)
+                self._log("Chuột thật can thiệp -> tự động tắt Cuộn mượt bằng đầu.")
                 return
             if is_new_frame:
                 notches, exit_req = self.scroll_ctrl.update_with_exit(
@@ -1686,7 +2372,7 @@ class SenseHUD(PanelMixin):
                 dry_run=self.controller.dry_run,
                 now=wall_now,
             )
-            self._last_dwell_prog = 0.0
+            self.dwell_bar["value"] = 0
             return
 
         # Chế độ Quét Công Tắc (Switch-Scanning Mode) đang chạy trên Bàn phím ảo / Mini-Dock
@@ -1726,6 +2412,7 @@ class SenseHUD(PanelMixin):
                 self.radial_menu.close()
                 self._restore_radial_precision()
                 self._refresh_status_widgets(override_active=True)
+                self._log("Chuột thật can thiệp -> đóng Menu nhanh.")
                 return
             confirm_blink = False
             if is_new_frame:
@@ -1766,7 +2453,7 @@ class SenseHUD(PanelMixin):
                 self._refresh_status_widgets()
             self.overlay.hide()
             self.dwell.reset()
-            self._last_dwell_prog = 0.0
+            self.dwell_bar["value"] = 0
             return
 
         # Giữ neo ngắn 220ms sau khi vừa chọn thao tác chuột trên Radial Menu để không giật 100px rời context menu
@@ -1792,14 +2479,15 @@ class SenseHUD(PanelMixin):
                     if self.mini_dock.is_visible:
                         self.mini_dock.show(warped.bounds)
                     self.audio.play("monitor_warp")
-                    self._tell(f"Đã sang màn hình {warped.index + 1}.")
+                    self._log(f"Smart Monitor Warp -> Màn #{warped.index + 1} ({warped.width}x{warped.height}).")
 
             if (
                 self.profile.accessibility.magnetic_snap_enabled
                 and not self.controller.dragging
                 and not self.controller.is_manual_override_active(wall_now)
                 and not self.controller.is_in_grace_period(wall_now)
-                and not any(panel.contains_point(sx, sy) for panel in self._panels)
+                and not (self.virtual_keyboard.is_visible and self.virtual_keyboard.contains_point(sx, sy))
+                and not (self.mini_dock.is_visible and self.mini_dock.contains_point(sx, sy))
             ):
                 sx, sy, _snapped = self.target_snap.apply(sx, sy, wall_now)
                 sx = max(float(self.origin_x), min(float(self.origin_x + self.screen_w - 1), sx))
@@ -1814,19 +2502,26 @@ class SenseHUD(PanelMixin):
             self.radial_menu.close()
             self.zoom_lens.hide()
             self._refresh_status_widgets(override_active=True)
+            self._log(f"Phát hiện chuột thật can thiệp -> tự động nhường ({self.profile.safety.manual_override_sec:.1f}s).")
         elif not override_active and self._was_override_active:
             self.smoother.reset()
             self._refresh_status_widgets(override_active=False)
+            self._log("Hết thời gian nhường chuột thật -> tiếp tục điều khiển SENSE.")
         self._was_override_active = override_active
 
         uipi_now = self.controller.uipi_blocked
         if uipi_now and not self._was_uipi_blocked:
             self.audio.play("warning")
             self._refresh_status_widgets(override_active=override_active)
-            self._log("Cửa sổ này chạy bằng quyền quản trị nên Windows chặn SENSE.")
+            self._log("[Cảnh báo UIPI] Cửa sổ đang focus/dưới con trỏ chạy quyền Admin/uiAccess nên Windows chặn lệnh.")
         elif not uipi_now and self._was_uipi_blocked:
             self._refresh_status_widgets(override_active=override_active)
         self._was_uipi_blocked = uipi_now
+
+        # Cập nhật mini radar
+        rx = ((sx - self.origin_x) / max(1, self.screen_w)) * self._radar_w
+        ry = ((sy - self.origin_y) / max(1, self.screen_h)) * self._radar_h
+        self.radar.coords(self.radar_dot, rx - 6, ry - 6, rx + 6, ry + 6)
 
         # Kiểm tra Dwell hover trực tiếp lên Mini-Dock hoặc Bàn phím ảo nội bộ trước (không bắn OS click đè lên chúng)
         dwell_prog = 0.0
@@ -1836,16 +2531,20 @@ class SenseHUD(PanelMixin):
         over_internal_ui = False
 
         if not override_active and not self.controller.is_in_grace_period(wall_now):
-            under = next((panel for panel in self._panels if panel.contains_point(sx, sy)), None)
-            for panel in self._panels:
-                # Rời bảng nào thì xóa tô sáng ở bảng đó, nếu không lần quay lại sẽ nhấp nhầm.
-                if panel is not under:
-                    panel.clear_hover()
-            if under is not None:
+            if self.virtual_keyboard.is_visible and self.virtual_keyboard.contains_point(sx, sy):
                 over_internal_ui = True
+                self.mini_dock.clear_hover()
                 self.dwell.reset()
-                _, dwell_prog = under.update_cursor(sx, sy, wall_now)
+                _, dwell_prog = self.virtual_keyboard.update_cursor(sx, sy, wall_now)
+            elif self.mini_dock.is_visible and self.mini_dock.contains_point(sx, sy):
+                over_internal_ui = True
+                self.virtual_keyboard.clear_hover()
+                self.dwell.reset()
+                _, dwell_prog = self.mini_dock.update_cursor(sx, sy, wall_now)
             else:
+                # Luôn xóa hover/armed khi rời khỏi Phím ảo / Mini-Dock (chống kẹt màu & kích ảo W3-07)
+                self.virtual_keyboard.clear_hover()
+                self.mini_dock.clear_hover()
                 # 4 Góc nóng không chạm (Hot-Corners): giúp người dùng Dwell-only gọi Radial/Cuộn/Ngắm tinh/Định tâm
                 if self.profile.head_mapping.hot_corners_enabled and not self.controller.dragging:
                     hc_state = self.hot_corners.update(
@@ -1858,10 +2557,10 @@ class SenseHUD(PanelMixin):
                     )
                     if hc_state.action:
                         hc_prog = hc_state.progress
-                        hc_label = _HOT_CORNER_LABELS.get(hc_state.action, "Góc màn hình")
+                        hc_label = _HOT_CORNER_LABELS.get(hc_state.action, "GÓC NÓNG")
                         if hc_state.triggered:
                             self.dwell.reset()
-                            self._dispatch_high_level_action(hc_state.action)
+                            self._dispatch_high_level_action(hc_state.action, source_tag=f"HotCorner:{hc_state.corner}")
                             return
 
                 if hc_prog <= 0.02:
@@ -1876,7 +2575,7 @@ class SenseHUD(PanelMixin):
                     dwell_trig = dwell_state.triggered
                     if dwell_trig:
                         was_drag = self.controller.dragging
-                        self.controller.execute_action("left_click", now=wall_now)
+                        msg = self.controller.execute_action("left_click", now=wall_now)
                         ok_act = self.controller.last_action_ok
                         if ok_act:
                             if self.smoother.precision_active:
@@ -1884,12 +2583,11 @@ class SenseHUD(PanelMixin):
                                 if not self._zoom_manual_enabled:
                                     self.zoom_lens.hide()
                             self.audio.play("drag_end" if was_drag else "click")
-                            self.mirror.click()
                         else:
                             dwell_trig = False
                             self.audio.play("warning")
                         self._refresh_status_widgets(override_active=override_active)
-                        self._report("drag_end" if was_drag else "left_click")
+                        self._log(f"Dwell -> {msg}")
                 else:
                     self.dwell.reset()
 
@@ -1902,7 +2600,7 @@ class SenseHUD(PanelMixin):
                         self._toggle_pause(preserve_blink_latches=True)
                     elif not over_internal_ui:
                         was_drag = self.controller.dragging
-                        self.controller.execute_action(blink_act, now=wall_now)
+                        msg = self.controller.execute_action(blink_act, now=wall_now)
                         self.dwell.reset()
                         if self.controller.last_action_ok:
                             if self.smoother.precision_active:
@@ -1916,13 +2614,16 @@ class SenseHUD(PanelMixin):
                         else:
                             self.audio.play("warning")
                         self._refresh_status_widgets(override_active=override_active)
-                        self._report("drag_end" if was_drag and blink_act == "left_click" else blink_act)
+                        self._log(f"Blink -> {msg}")
         else:
-            for panel in self._panels:
-                panel.clear_hover()
+            self.virtual_keyboard.clear_hover()
+            self.mini_dock.clear_hover()
             self.dwell.reset()
 
-        self._last_dwell_prog = max(dwell_prog, hc_prog)
+        self._last_dwell_prog = dwell_prog
+        self.dwell_bar["value"] = int(max(dwell_prog, hc_prog) * 100)
+        ring_r = 10 + (1.0 - max(dwell_prog, hc_prog)) * 14
+        self.radar.coords(self.radar_ring, rx - ring_r, ry - ring_r, rx + ring_r, ry + ring_r)
 
         if override_active or not self.controller.dry_run:
             ov_x, ov_y = self.controller.get_cursor_pos()
@@ -1966,10 +2667,14 @@ class SenseHUD(PanelMixin):
             now=wall_now,
         )
 
+        if update_labels:
+            active_map = "6-DOF" if (self.profile.head_mapping.mode == "pose_6dof" and tel.pose_valid) else "2D"
+            self.lbl_coords.configure(
+                text=f"Con trỏ [{active_map}]: ({int(sx)}, {int(sy)}) | Màn: {self.screen_w}x{self.screen_h}"
+            )
+
     def _on_close(self) -> None:
         self._running = False
-        if self._autosave_id is not None:
-            self._autosave_now()
         for attr in ("_tick_after_id", "_head_calib_after_id"):
             aid = getattr(self, attr, None)
             if aid is not None:
@@ -1988,15 +2693,12 @@ class SenseHUD(PanelMixin):
             self.radial_menu.destroy,
             self.mini_dock.destroy,
             self.virtual_keyboard.destroy,
-            self.speak_board.destroy,
-            self.fruit_game.destroy,
             self.zoom_lens.destroy,
             lambda: self.voice.stop(timeout=1.5),
             lambda: self.telemetry_recorder.close() if self.telemetry_recorder is not None else None,
             self.tracker.close,
             self.audio.close,
             self.overlay.destroy,
-            lambda: Nut.forget(self.root),
             self.root.destroy,
         ):
             try:
@@ -2005,12 +2707,11 @@ class SenseHUD(PanelMixin):
                 pass
 
     def run(self) -> None:
-        self._autosave = True
         try:
-            self._start_camera()
+            self.tracker.start()
             if self._enable_tray and IS_WINDOWS:
                 self.tray = WindowsSystemTray(
-                    tooltip="SENSE",
+                    tooltip="SENSE v5.1 — Điều khiển không chạm",
                     on_toggle_window=lambda: self._enqueue_ui("tray_toggle_window", None),
                     on_toggle_pause=lambda: self._enqueue_ui("tray_toggle_pause", None),
                     on_toggle_mini_dock=lambda: self._enqueue_ui("tray_toggle_mini_dock", None),
@@ -2030,14 +2731,22 @@ class SenseHUD(PanelMixin):
                 self.tray.start()
             if self.profile.voice.enabled:
                 self.voice.start()
-                self.lbl_voice.configure(text=self.voice.status_message)
+                self.lbl_voice.configure(text=f"Giọng nói: {self.voice.status_message}")
             else:
-                self.lbl_voice.configure(text="Micro đang tắt.")
+                self.lbl_voice.configure(text="Giọng nói: Đã tắt trong profile")
             if self._start_in_tray and self.tray is not None and self.tray.is_running:
                 self._window_visible = False
                 self.root.withdraw()
             if self._show_wizard_on_start:
                 self.root.after(250, self._open_onboarding_wizard)
+            ov_status = (
+                "Click-through Win32 sẵn sàng"
+                if self.overlay.is_click_through_active()
+                else ("Đã tắt" if not self.profile.overlay.enabled else "Bật (không phải Win32)")
+            )
+            self._log(
+                f"SENSE v5.1 sẵn sàng! Overlay: {ov_status}. F8: Tạm dừng | F9 / Góc trên-trái: Menu nhanh 2.0."
+            )
             self._tick()
             self.root.mainloop()
         finally:

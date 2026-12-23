@@ -1,7 +1,8 @@
-"""Kính lúp tròn: phóng to vùng quanh con trỏ để ngắm những nút nhỏ.
+"""Kính lúp Phóng đại Ngắm tinh (Assistive Zoom Lens — 100% Win32 GDI BitBlt + NumPy + Tkinter, 0 pip deps).
 
-Ảnh màn hình lấy bằng GDI và phóng bằng NumPy. Cửa sổ kính lúp được loại khỏi ảnh chụp (Windows 10 2004
-trở lên) nên không bao giờ tự soi chính mình, và luôn đứng lệch sang một bên để không che chỗ đang ngắm.
+Khi bật Ngắm tinh (Sniper Mode) hoặc lệnh "kính lúp", hiển thị khung phóng đại 2.5x quanh vị trí con trỏ
+(có `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` trên Win10 2004+ để không bao giờ chụp lặp chính mình,
+giải phóng sạch 100% GDI handles trong `try...finally` và tự né vị trí con trỏ để không che mục tiêu).
 """
 
 from __future__ import annotations
@@ -13,8 +14,6 @@ import tkinter as tk
 from typing import Optional, Tuple
 
 import numpy as np
-
-from .look import CORAL, INK, WHITE
 
 IS_WINDOWS = sys.platform.startswith("win")
 WIN32_BOOL = ctypes.c_int
@@ -275,7 +274,7 @@ class AssistiveZoomLens:
         win = tk.Toplevel(self._master)
         win.withdraw()
         win.overrideredirect(True)
-        win.configure(bg=INK)
+        win.configure(bg="#0b1220")
         win.attributes("-topmost", True)
         # BẮT BUỘC gọi -alpha trước khi gắn WS_EX_LAYERED để Windows DWM render cửa sổ (sửa lỗi W3-01 vô hình!)
         try:
@@ -284,18 +283,23 @@ class AssistiveZoomLens:
             pass
 
         s = self.win_size
-        canvas = tk.Canvas(win, width=s, height=s, bg=INK, highlightthickness=0, bd=0)
+        canvas = tk.Canvas(win, width=s, height=s, bg="#0b1220", highlightthickness=2, highlightbackground="#a855f7", bd=0)
         canvas.pack()
         self._img_id = canvas.create_image(0, 0, anchor="nw")
         half = s // 2
         # Lưu 4 line ID chữ thập để cập nhật chính xác theo vị trí con trỏ khi sát mép/góc màn hình (W3-09)
-        ch_bg = canvas.create_line(half - 16, half, half + 16, half, fill=WHITE, width=5)
-        cv_bg = canvas.create_line(half, half - 16, half, half + 16, fill=WHITE, width=5)
-        ch_fg = canvas.create_line(half - 14, half, half + 14, half, fill=CORAL, width=2)
-        cv_fg = canvas.create_line(half, half - 14, half, half + 14, fill=CORAL, width=2)
+        ch_bg = canvas.create_line(half - 16, half, half + 16, half, fill="#0f172a", width=3)
+        cv_bg = canvas.create_line(half, half - 16, half, half + 16, fill="#0f172a", width=3)
+        ch_fg = canvas.create_line(half - 14, half, half + 14, half, fill="#f43f5e", width=1)
+        cv_fg = canvas.create_line(half, half - 14, half, half + 14, fill="#f43f5e", width=1)
         self._cross_ids = (ch_bg, cv_bg, ch_fg, cv_fg)
-        rim = max(5, s // 34)
-        canvas.create_oval(rim // 2, rim // 2, s - rim // 2 - 1, s - rim // 2 - 1, outline=INK, width=rim)
+        canvas.create_text(
+            half,
+            s - 12,
+            text=f"KÍNH LÚP {self.zoom_factor:.1f}x",
+            fill="#e9d5ff",
+            font=("Segoe UI", 8, "bold"),
+        )
         self._win = win
         self._canvas = canvas
 
@@ -317,14 +321,6 @@ class AssistiveZoomLens:
                 u32.SetLayeredWindowAttributes(ctypes.c_void_p(self._hwnd), 0, 250, 0x02)  # type: ignore[attr-defined]
             if hasattr(u32, "SetWindowDisplayAffinity"):
                 u32.SetWindowDisplayAffinity(ctypes.c_void_p(self._hwnd), _WDA_EXCLUDEFROMCAPTURE)  # type: ignore[attr-defined]
-        except Exception:
-            pass
-        try:
-            # Cắt cửa sổ thành hình tròn; Windows giữ vùng này nên không phải giải phóng.
-            region = ctypes.windll.gdi32.CreateEllipticRgn
-            region.restype = ctypes.c_void_p
-            shape = ctypes.c_void_p(region(0, 0, self.win_size + 1, self.win_size + 1))
-            ctypes.windll.user32.SetWindowRgn(ctypes.c_void_p(self._hwnd), shape, True)
         except Exception:
             pass
 

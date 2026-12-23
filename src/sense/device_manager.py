@@ -50,7 +50,7 @@ if IS_WINDOWS:
 
 def list_microphones() -> List[DeviceInfo]:
     """Liệt kê micro khả dụng. Luôn có mục mặc định hệ thống (``index=-1``) ở đầu danh sách."""
-    devices: List[DeviceInfo] = [DeviceInfo(index=-1, name="Micro mặc định", kind="microphone", available=True)]
+    devices: List[DeviceInfo] = [DeviceInfo(index=-1, name="Mặc định hệ thống", kind="microphone", available=True)]
     if IS_WINDOWS:
         try:
             winmm = ctypes.windll.winmm
@@ -98,7 +98,7 @@ def list_cameras(max_probe: int = 4, probe_cv2: bool = False) -> List[DeviceInfo
                 try:
                     cap = cv2.VideoCapture(idx, backend)
                     if cap is not None and cap.isOpened():
-                        label = "Camera của máy" if idx == 0 else f"Camera cắm thêm {idx}"
+                        label = f"Camera {idx} (Mặc định)" if idx == 0 else f"Camera {idx} (Webcam rời)"
                         found.append(DeviceInfo(index=idx, name=label, kind="camera", available=True))
                 except Exception:
                     pass
@@ -115,8 +115,8 @@ def list_cameras(max_probe: int = 4, probe_cv2: bool = False) -> List[DeviceInfo
         return found
 
     return [
-        DeviceInfo(index=0, name="Camera của máy", kind="camera", available=has_cv2),
-        DeviceInfo(index=1, name="Camera cắm thêm 1", kind="camera", available=has_cv2),
+        DeviceInfo(index=0, name="Camera 0 (Mặc định)", kind="camera", available=has_cv2),
+        DeviceInfo(index=1, name="Camera 1 (Webcam rời)", kind="camera", available=has_cv2),
         DeviceInfo(index=2, name="Camera 2", kind="camera", available=has_cv2),
     ]
 
@@ -191,32 +191,28 @@ def translate_error_friendly(raw_error: str) -> str:
     text = str(raw_error or "").strip()
     low = text.lower()
     if not text:
-        return "Có lỗi lạ. Thử mở lại SENSE nhé."
-    if text.endswith(".") and text.startswith(("Không mở được camera.", "Camera cũ chưa đóng")):
-        return text
-    if "face_landmarker" in low:
-        return "Thiếu tệp nhận khuôn mặt. Mở Xem hướng dẫn trong trang Máy để tải."
+        return "Đã xảy ra lỗi không xác định. Vui lòng thử khởi động lại SENSE."
     if "no-cv2" in low or "opencv" in low:
-        return "Máy chưa có gói opencv-python để mở camera. Cài gói này rồi mở lại SENSE."
+        return "Chưa cài thư viện camera (opencv-python). Chạy chế độ Demo hoặc cài gói vision để dùng webcam thật."
     if "no-mediapipe" in low or "mediapipe" in low:
-        return "Máy chưa có gói mediapipe để nhận khuôn mặt. Cài gói này rồi mở lại SENSE."
+        return "Chưa cài bộ nhận diện khuôn mặt (mediapipe). Hãy cài gói 'opencv-python mediapipe' để dùng webcam thật."
     if "busy" in low or "in use" in low or "occupied" in low:
-        return "Ứng dụng khác đang giữ camera, có thể là Zoom hay Teams. Tắt camera bên đó rồi thử lại."
+        return "Webcam đang được ứng dụng khác (Zoom/Teams/Meet) sử dụng. Hãy tắt camera ở app kia rồi thử lại."
     if "webcam-err" in low or "camera" in low or "video capture" in low:
-        return "Không mở được camera. Kiểm tra dây cắm và quyền camera trong Cài đặt Windows, hoặc chọn camera khác."
+        return "Không mở được webcam. Hãy kiểm tra dây cắm, quyền riêng tư Camera trong Windows Settings hoặc đổi chỉ số Camera."
     if "uipi" in low or "access is denied" in low or "elevated" in low:
-        return "Cửa sổ này chạy bằng quyền quản trị nên Windows chặn SENSE (UIPI)."
+        return "Windows đang bảo vệ cửa sổ quyền Admin (UIPI). SENSE tạm không gửi thao tác vào cửa sổ đó để đảm bảo an toàn."
     if "permission" in low or "quyền" in low:
-        return "Windows chưa cho phép. Mở Cài đặt, mục Quyền riêng tư, để cho dùng camera và micro."
+        return "Thiếu quyền truy cập thiết bị/tệp tin. Vui lòng kiểm tra quyền Camera/Micro trong Windows Settings."
     if "vosk" in low:
-        return "Chưa có tệp nghe tiếng Việt của Vosk. Mở Xem hướng dẫn trong trang Máy để tải."
+        return "Chưa tìm thấy model giọng nói tiếng Việt Vosk. Hãy kiểm tra đường dẫn model hoặc chuyển sang chế độ giọng nói tự động."
     if "model" in low and ("missing" in low or "not found" in low or "không tìm thấy" in low):
-        return "Thiếu tệp nhận khuôn mặt. Mở Xem hướng dẫn trong trang Máy để tải."
+        return "Thiếu tệp model AI cần thiết. Vui lòng tải model hoặc kiểm tra lại đường dẫn trong cấu hình."
     if "mic" in low or "audio" in low or "sounddevice" in low or "pyaudio" in low:
-        return "Không mở được micro. Kiểm tra dây cắm và quyền micro trong Cài đặt Windows, hoặc chọn micro khác."
+        return "Không truy cập được micro. Hãy kiểm tra micro đã cắm chưa, quyền Microphone trên Windows hoặc chọn micro khác."
     if "json" in low or "decode" in low:
-        return "Tệp cài đặt JSON bị hỏng. SENSE dùng lại bản lưu gần nhất."
-    return f"Có lỗi: {text}"
+        return "Tệp cấu hình bị hỏng định dạng JSON. SENSE sẽ tự khôi phục từ bản sao lưu gần nhất hoặc mặc định."
+    return f"Sự cố kỹ thuật: {text}"
 
 
 def crash_log_path(base_dir: Optional[Path] = None) -> Path:

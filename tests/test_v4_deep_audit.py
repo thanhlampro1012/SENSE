@@ -348,7 +348,7 @@ class TestDeepAuditWin32AndOverlay(unittest.TestCase):
         self.assertEqual(spec.left + spec.center, -500)
         self.assertEqual(spec.arc_extent_deg, 0.0)
         self.assertFalse(spec.show_flash)
-        self.assertEqual(spec.badge_text, "Đang nghỉ")
+        self.assertEqual(spec.badge_text, "PAUSE")
 
 
 class TestDeepAuditVoiceFittsConfigCLI(unittest.TestCase):

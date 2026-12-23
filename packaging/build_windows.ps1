@@ -1,4 +1,4 @@
-﻿# Đóng gói SENSE thành tệp chạy độc lập (PowerShell 5.1 trở lên)
+﻿# Build standalone Windows executable for SENSE v5.1.0 (PowerShell 5.1)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 

@@ -32,7 +32,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from . import __version__ as SENSE_VERSION
-from .look import CARD, CORAL, GREEN, INK, LINE, PAPER, SUN, font
 from .survey import (
     SurveyResponse,
     SusTlxSurveyDialog,
@@ -1601,7 +1600,7 @@ def generate_fitts_markdown_report(
     """Tạo báo cáo Markdown chuẩn NCKH (Student's t 95% CI, Paired t/Wilcoxon/Holm-Bonferroni, MacKenzie 2001 & NASA-TLX/SUS)."""
     regs = [compute_fitts_regression(items, condition=cond) for cond, items in grouped_trials.items() if items]
     lines = [
-        "# Báo cáo đo Fitts's Law (ISO 9241-9, MacKenzie 2001)",
+        "# Báo cáo Thực nghiệm Fitts's Law (ISO 9241-9 & MacKenzie 2001) — SENSE",
         "",
         "| Cấu hình | N (Blocks) | MT TB ± SD (s) | Throughput (bits/s) | Effective TP ± 95% CI | Error Rate | Hồi quy `MT = a + b·ID` | $R^2$ (Mean / $ID_e$) |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: |",
@@ -1618,14 +1617,14 @@ def generate_fitts_markdown_report(
         lines.extend(
             [
                 "",
-                "## Chất lượng đường đi (MacKenzie, Kauppinen & Silfverberg, CHI 2001)",
+                "## Chỉ số Chất lượng Quỹ đạo (MacKenzie, Kauppinen & Silfverberg — CHI 2001)",
                 "",
                 "| Cấu hình | TRE | TAC | MDC | ODC | MV (px) | ME (px) | MO (px) |",
                 "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for r in regs:
-            fmt = lambda v: f"{v:.2f}" if v is not None else "-"
+            fmt = lambda v: f"{v:.2f}" if v is not None else "—"
             lines.append(
                 f"| {_escape_md_cell(r.condition)} | {fmt(r.mean_tre)} | {fmt(r.mean_tac)} | "
                 f"{fmt(r.mean_mdc)} | {fmt(r.mean_odc)} | {fmt(r.mean_mv_px)} | {fmt(r.mean_me_px)} | {fmt(r.mean_mo_px)} |"
@@ -1862,7 +1861,7 @@ def generate_fitts_html_report(
     mackenzie_section = ""
     if any(r.mean_mv_px is not None for r in regs):
         m_rows = []
-        fmt = lambda v: f"{v:.2f}" if v is not None else "-"
+        fmt = lambda v: f"{v:.2f}" if v is not None else "—"
         for r in regs:
             m_rows.append(
                 "<tr>"
@@ -1872,7 +1871,7 @@ def generate_fitts_html_report(
                 "</tr>"
             )
         mackenzie_section = (
-            "<h2>Chất lượng đường đi (MacKenzie, Kauppinen &amp; Silfverberg, CHI 2001)</h2>"
+            "<h2>Chỉ số Chất lượng Quỹ đạo (MacKenzie, Kauppinen &amp; Silfverberg — CHI 2001)</h2>"
             "<table><thead><tr><th>Cấu hình</th><th>TRE</th><th>TAC</th><th>MDC</th><th>ODC</th>"
             "<th>MV (px)</th><th>ME (px)</th><th>MO (px)</th></tr></thead>"
             f"<tbody>{''.join(m_rows)}</tbody></table>"
@@ -1881,8 +1880,8 @@ def generate_fitts_html_report(
     rows_stats = []
     for c in comps:
         badge = '<span class="sig">p &lt; 0.05</span>' if c.p_value_adjusted < 0.05 else '<span class="ns">n.s.</span>'
-        wil_str = f"{c.p_value_wilcoxon:.4f}" if c.p_value_wilcoxon is not None else "-"
-        cd_str = f"{c.cliffs_delta:+.3f} ({html.escape(c.cliffs_magnitude)})" if c.cliffs_delta is not None else "-"
+        wil_str = f"{c.p_value_wilcoxon:.4f}" if c.p_value_wilcoxon is not None else "—"
+        cd_str = f"{c.cliffs_delta:+.3f} ({html.escape(c.cliffs_magnitude)})" if c.cliffs_delta is not None else "—"
         rows_stats.append(
             "<tr>"
             f"<td>{html.escape(c.cond_b)} vs {html.escape(c.cond_a)}</td>"
@@ -1910,17 +1909,17 @@ def generate_fitts_html_report(
     apa_val = bundle.get("apa7_summary") or ""
     if apa_val:
         apa_box = (
-            '<div class="banner">'
+            '<div class="banner" style="border-left-color:#22c55e;">'
             '<strong>APA 7th Edition Summary:</strong> '
             f'<span id="apaText">{html.escape(apa_val)}</span> '
-            '<button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'apaText\').textContent)">Chép</button>'
+            '<button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'apaText\').textContent)">Copy</button>'
             '</div>'
         )
 
     stats_section = ""
     if rows_stats or friedman_banner or apa_box:
         stats_section = (
-            "<h2>So sánh từng cặp và Friedman</h2>"
+            "<h2>Kiểm định Thống kê All-Pairs &amp; Friedman</h2>"
             f"{friedman_banner}"
             f"{apa_box}"
             "<table><thead><tr><th>So sánh</th><th>Chỉ số</th><th>Thiết kế</th>"
@@ -1944,7 +1943,7 @@ def generate_fitts_html_report(
             for c, v in s_summ.items()
         )
         survey_html = (
-            '<div class="card"><h2>Cảm nhận của người tham gia (NASA-TLX, SUS)</h2>'
+            '<div class="card"><h2>Đánh giá Chủ quan NASA-TLX &amp; SUS</h2>'
             "<table><thead><tr><th>Cấu hình</th><th>N</th><th>NASA-TLX (thấp=tốt)</th><th>SUS (0–100)</th><th>Xếp loại</th></tr></thead>"
             f"<tbody>{s_rows}</tbody></table></div>"
         )
@@ -1958,7 +1957,7 @@ def generate_fitts_html_report(
             for c, v in lcs.items()
         )
         lc_html = (
-            '<div class="card"><h2>Tiến bộ qua các phiên: TPe(s) = TP_max - c&middot;s<sup>-&alpha;</sup></h2>'
+            '<div class="card"><h2>Đường cong Học tập Dọc (Power Law of Practice: TPe(s) = TP_max - c&middot;s<sup>-&alpha;</sup>)</h2>'
             "<table><thead><tr><th>Cấu hình</th><th>Số phiên</th><th>TP_max (bits/s)</th><th>c</th><th>&alpha;</th><th>R&sup2;</th></tr></thead>"
             f"<tbody>{lc_rows}</tbody></table></div>"
         )
@@ -1969,43 +1968,39 @@ def generate_fitts_html_report(
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<title>SENSE v{html.escape(SENSE_VERSION)} | Báo cáo đo Fitts&apos;s Law</title>
+<title>SENSE v{html.escape(SENSE_VERSION)} — Báo cáo Thực nghiệm ISO 9241-9 &amp; Fitts&apos;s Law</title>
 <style>
-  body {{ font-family: 'Segoe UI', system-ui, sans-serif; background: #e2ede8; color: #14302a; margin: 0; padding: 24px; line-height: 1.5; }}
+  body {{ font-family: 'Segoe UI', system-ui, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 24px; }}
   .wrap {{ max-width: 1180px; margin: 0 auto; }}
-  h1 {{ font-size: 26px; line-height: 1.25; margin: 0 0 6px; }}
-  h2 {{ margin-top: 22px; font-size: 18px; }}
-  .card > h2:first-child {{ margin-top: 0; }}
-  .meta {{ color: #456159; font-size: 13px; margin-bottom: 18px; }}
-  .card {{ background: #ffffff; border-radius: 14px; padding: 18px; margin-bottom: 18px; overflow-x: auto; }}
-  .grid2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 16px; }}
+  h1 {{ color: #f8fafc; margin-bottom: 6px; }}
+  h2 {{ color: #7dd3fc; margin-top: 22px; font-size: 17px; }}
+  .meta {{ color: #94a3b8; font-size: 13px; margin-bottom: 18px; }}
+  .card {{ background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 18px; overflow-x: auto; }}
+  .grid2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; }}
   .toolbar {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }}
-  button, select {{ background: #ffffff; color: #14302a; border: 1px solid #456159; border-radius: 10px; padding: 9px 14px; font: inherit; font-size: 14px; cursor: pointer; }}
-  button:hover {{ background: #fce9bd; }}
-  button:focus-visible, select:focus-visible {{ outline: 3px solid #1f6b57; outline-offset: 2px; }}
+  button, select {{ background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }}
+  button:hover {{ background: #0369a1; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-  th, td {{ padding: 8px 10px; border-bottom: 1px solid #cfdcd6; text-align: left; font-variant-numeric: tabular-nums; }}
-  th {{ color: #456159; }}
-  code {{ background: #e2ede8; padding: 2px 5px; border-radius: 4px; }}
-  .sig {{ font-weight: 700; }}
-  .ns {{ color: #456159; }}
-  .legend {{ display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; margin-bottom: 8px; }}
-  .legend i {{ display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; }}
-  .unit {{ color: #456159; font-size: 11px; }}
-  .banner {{ background: #e2ede8; padding: 12px 14px; border-radius: 10px; margin-bottom: 10px; font-size: 14px; }}
-  .warn-box {{ background: #fce9bd; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; font-size: 14px; }}
+  th, td {{ padding: 8px 10px; border-bottom: 1px solid #1e293b; text-align: left; }}
+  th {{ color: #94a3b8; background: #111c33; }}
+  code {{ background: #1e293b; padding: 2px 5px; border-radius: 4px; color: #7dd3fc; }}
+  .sig {{ background: #15803d; color: #fff; padding: 2px 6px; border-radius: 4px; font-size: 11px; }}
+  .ns {{ background: #334155; color: #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 11px; }}
+  .unit {{ color: #94a3b8; font-size: 11px; }}
+  .banner {{ background: #172554; border-left: 4px solid #38bdf8; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; font-size: 13px; }}
+  .warn-box {{ background: #451a03; border-left: 4px solid #f59e0b; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 13px; color: #fde68a; }}
   .warn-box ul {{ margin: 6px 0 0 18px; padding: 0; }}
   svg {{ max-width: 100%; height: auto; display: block; margin: 0 auto; }}
-  .tip {{ position: fixed; pointer-events: none; background: #14302a; color: #ffffff; padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 99; }}
+  .tip {{ position: fixed; pointer-events: none; background: #020617; border: 1px solid #38bdf8; color: #f8fafc; padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 99; }}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Báo cáo đo Fitts&apos;s Law</h1>
-  <div class="meta">SENSE {html.escape(SENSE_VERSION)}, lập lúc {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}. Theo ISO 9241-9 và MacKenzie 2001. Khoảng tin cậy 95% dùng Student&apos;s t, tính theo từng người tham gia.</div>
+  <h1>SENSE v{html.escape(SENSE_VERSION)} — Báo cáo Thực nghiệm Fitts&apos;s Law (ISO 9241-9 &amp; MacKenzie 2001)</h1>
+  <div class="meta">Khởi tạo lúc: {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")} &middot; Student&apos;s t 95% CI (Participant-level chống Pseudoreplication) &middot; 4 Biểu đồ Tương tác Vector</div>
   {warnings_html}
   <div class="card">
-    <h2>Tổng hợp theo ISO 9241-9</h2>
+    <h2>Bảng Tổng hợp ISO 9241-9</h2>
     <table>
       <thead><tr><th>Cấu hình</th><th>N (Blocks)</th><th>MT &plusmn; SD (s)</th><th>TP (bits/s)</th><th>TPe &plusmn; 95% CI</th><th>Error</th><th>Hồi quy</th><th>R&sup2; / R&sup2;(IDe)</th></tr></thead>
       <tbody>{''.join(rows_iso)}</tbody>
@@ -2016,40 +2011,37 @@ def generate_fitts_html_report(
   {survey_html}
   {lc_html}
   <div class="card">
-    <h2>Hồi quy Fitts&apos;s Law và vùng tin cậy 95%</h2>
+    <h2>1. Đồ thị Hồi quy Fitts&apos;s Law + Vùng tin cậy 95% (Tương tác)</h2>
     <div class="toolbar">
       <label>Trục X: <select id="axisMode"><option value="id">Nominal ID (bits)</option><option value="ide">Effective IDe (bits)</option></select></label>
       <label>Đối tượng: <select id="partFilter"><option value="ALL">Tất cả</option></select></label>
       <button onclick="downloadSvg('chartReg','fitts_regression.svg')">Tải SVG</button>
       <button onclick="downloadPng('chartReg','fitts_regression.png')">Tải PNG</button>
     </div>
-    <div class="legend"></div>
     <div id="chartReg"></div>
   </div>
   <div class="grid2">
     <div class="card">
-      <h2>TPe của từng người qua các cấu hình (bits/s)</h2>
+      <h2>2. Paired Slopegraph &amp; So sánh TPe (bits/s)</h2>
       <div class="toolbar"><button onclick="downloadSvg('chartSlope','fitts_slopegraph.svg')">Tải SVG</button></div>
       <div id="chartSlope"></div>
     </div>
     <div class="card">
-      <h2>Nhanh và chính xác: W<sub>e</sub>/W theo MT</h2>
+      <h2>3. Đánh đổi Tốc độ – Độ chính xác (W<sub>e</sub>/W vs MT)</h2>
       <div class="toolbar"><button onclick="downloadSvg('chartTradeoff','fitts_tradeoff.svg')">Tải SVG</button></div>
-      <div class="legend"></div>
       <div id="chartTradeoff"></div>
     </div>
   </div>
   <div class="card">
-    <h2>Đường đi của con trỏ (MacKenzie 2001): TRE, TAC, MDC, ODC, MV, ME</h2>
+    <h2>4. Hồ sơ Chất lượng Quỹ đạo MacKenzie (2001) — TRE / TAC / MDC / ODC / MV / ME</h2>
     <div class="toolbar"><button onclick="downloadSvg('chartMac','mackenzie_metrics.svg')">Tải SVG</button></div>
-    <div class="legend"></div>
     <div id="chartMac"></div>
   </div>
 </div>
 <div id="tooltip" class="tip"></div>
 <script>
 const DATA = {json_script};
-const PAL = ['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17'];
+const PAL = ['#38bdf8','#22c55e','#f59e0b','#a855f7','#ef4444','#14b8a6'];
 const tip = document.getElementById('tooltip');
 function escXml(s) {{ return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }}
 function showTip(ev, text) {{ tip.style.display='block'; tip.textContent=text; tip.style.left=(ev.clientX+12)+'px'; tip.style.top=(ev.clientY+12)+'px'; }}
@@ -2079,16 +2071,16 @@ function renderRegression() {{
   const sy = v => pt + ph - (v / Math.max(0.1, ymax)) * ph;
 
   let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}">`;
-  s += `<rect width="100%" height="100%" fill="#ffffff"/><rect x="${{pl}}" y="${{pt}}" width="${{pw}}" height="${{ph}}" fill="#ffffff" stroke="#8aa39a"/>`;
+  s += `<rect width="100%" height="100%" fill="#0b1120"/><rect x="${{pl}}" y="${{pt}}" width="${{pw}}" height="${{ph}}" fill="#0f172a" stroke="#334155"/>`;
   for (let i=0;i<=5;i++) {{
     const xv = xmin + (xmax-xmin)*i/5, yv = ymax*i/5;
-    s += `<line x1="${{sx(xv).toFixed(1)}}" y1="${{pt}}" x2="${{sx(xv).toFixed(1)}}" y2="${{pt+ph}}" stroke="#dbe5e0"/>`;
-    s += `<text x="${{sx(xv).toFixed(1)}}" y="${{pt+ph+18}}" fill="#456159" font-size="11" text-anchor="middle">${{xv.toFixed(2)}}</text>`;
-    s += `<line x1="${{pl}}" y1="${{sy(yv).toFixed(1)}}" x2="${{pl+pw}}" y2="${{sy(yv).toFixed(1)}}" stroke="#dbe5e0"/>`;
-    s += `<text x="${{pl-8}}" y="${{(sy(yv)+4).toFixed(1)}}" fill="#456159" font-size="11" text-anchor="end">${{yv.toFixed(2)}}</text>`;
+    s += `<line x1="${{sx(xv).toFixed(1)}}" y1="${{pt}}" x2="${{sx(xv).toFixed(1)}}" y2="${{pt+ph}}" stroke="#1e293b" stroke-dasharray="4 4"/>`;
+    s += `<text x="${{sx(xv).toFixed(1)}}" y="${{pt+ph+18}}" fill="#94a3b8" font-size="11" text-anchor="middle">${{xv.toFixed(2)}}</text>`;
+    s += `<line x1="${{pl}}" y1="${{sy(yv).toFixed(1)}}" x2="${{pl+pw}}" y2="${{sy(yv).toFixed(1)}}" stroke="#1e293b" stroke-dasharray="4 4"/>`;
+    s += `<text x="${{pl-8}}" y="${{(sy(yv)+4).toFixed(1)}}" fill="#94a3b8" font-size="11" text-anchor="end">${{yv.toFixed(2)}}</text>`;
   }}
-  s += `<text x="${{pl+pw/2}}" y="${{H-10}}" fill="#14302a" font-size="12" font-weight="bold" text-anchor="middle">${{mode==='ide'?'Effective IDe (bits)':'Nominal ID (bits)'}}</text>`;
-  s += `<text x="18" y="${{pt+ph/2}}" fill="#14302a" font-size="12" font-weight="bold" text-anchor="middle" transform="rotate(-90 18 ${{pt+ph/2}})">Movement Time (s)</text>`;
+  s += `<text x="${{pl+pw/2}}" y="${{H-10}}" fill="#e2e8f0" font-size="12" font-weight="bold" text-anchor="middle">${{mode==='ide'?'Effective IDe (bits)':'Nominal ID (bits)'}}</text>`;
+  s += `<text x="18" y="${{pt+ph/2}}" fill="#e2e8f0" font-size="12" font-weight="bold" text-anchor="middle" transform="rotate(-90 18 ${{pt+ph/2}})">Movement Time (s)</text>`;
 
   DATA.conditions.forEach((c, ci) => {{
     const col = PAL[ci % PAL.length];
@@ -2122,16 +2114,12 @@ function renderRegression() {{
     }}
     cpts.forEach(p => {{
       const lbl = `${{c.name}} (${{p.p}}): ID=${{p.x.toFixed(2)}}, MT=${{p.y.toFixed(3)}}s`;
-      s += `<circle cx="${{sx(p.x).toFixed(1)}}" cy="${{sy(p.y).toFixed(1)}}" r="4.5" fill="${{col}}" fill-opacity="0.78" stroke="#ffffff" data-tip="${{escXml(lbl)}}"/>`;
+      s += `<circle cx="${{sx(p.x).toFixed(1)}}" cy="${{sy(p.y).toFixed(1)}}" r="4.5" fill="${{col}}" fill-opacity="0.78" stroke="#0f172a" data-tip="${{escXml(lbl)}}"/>`;
     }});
   }});
   s += '</svg>';
   document.getElementById('chartReg').innerHTML = s;
 }}
-
-document.querySelectorAll('.legend').forEach(el => {{
-  el.innerHTML = DATA.conditions.map((c, i) => `<span><i style="background:${{PAL[i % PAL.length]}}"></i>${{escXml(c.name)}}</span>`).join('');
-}});
 
 function renderSlopegraph() {{
   const W=500, H=280, pl=54, pr=30, pt=24, pb=42, pw=W-pl-pr, ph=H-pt-pb;
@@ -2142,11 +2130,11 @@ function renderSlopegraph() {{
   const ymax = Math.max(1.0, Math.ceil((Math.max(...allV, 1)*1.15)*2)/2);
   const sx = i => conds.length <= 1 ? pl + pw/2 : pl + (i/(conds.length-1))*pw;
   const sy = v => pt + ph - (v/ymax)*ph;
-  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}"><rect width="100%" height="100%" fill="#ffffff"/>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}"><rect width="100%" height="100%" fill="#0b1120"/>`;
   for (let i=0;i<=4;i++) {{
     const yv = ymax*i/4;
-    s += `<line x1="${{pl}}" y1="${{sy(yv).toFixed(1)}}" x2="${{pl+pw}}" y2="${{sy(yv).toFixed(1)}}" stroke="#dbe5e0"/>`;
-    s += `<text x="${{pl-8}}" y="${{(sy(yv)+4).toFixed(1)}}" fill="#456159" font-size="10" text-anchor="end">${{yv.toFixed(1)}}</text>`;
+    s += `<line x1="${{pl}}" y1="${{sy(yv).toFixed(1)}}" x2="${{pl+pw}}" y2="${{sy(yv).toFixed(1)}}" stroke="#1e293b"/>`;
+    s += `<text x="${{pl-8}}" y="${{(sy(yv)+4).toFixed(1)}}" fill="#94a3b8" font-size="10" text-anchor="end">${{yv.toFixed(1)}}</text>`;
   }}
   DATA.participants.forEach((p, pi) => {{
     let prev = null;
@@ -2154,8 +2142,8 @@ function renderSlopegraph() {{
       const v = (DATA.participant_tpe[c]||{{}})[p];
       if (v === undefined) return;
       const cx = sx(ci), cy = sy(v);
-      if (prev) s += `<line x1="${{prev[0].toFixed(1)}}" y1="${{prev[1].toFixed(1)}}" x2="${{cx.toFixed(1)}}" y2="${{cy.toFixed(1)}}" stroke="#8aa39a" stroke-width="1.5" stroke-opacity="0.7"/>`;
-      s += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="3.5" fill="#456159" data-tip="${{escXml(`${{p}} @ ${{c}}: TPe=${{v}} bits/s`)}}"/>`;
+      if (prev) s += `<line x1="${{prev[0].toFixed(1)}}" y1="${{prev[1].toFixed(1)}}" x2="${{cx.toFixed(1)}}" y2="${{cy.toFixed(1)}}" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.7"/>`;
+      s += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="3.5" fill="#cbd5e1" data-tip="${{escXml(`${{p}} @ ${{c}}: TPe=${{v}} bits/s`)}}"/>`;
       prev = [cx, cy];
     }});
   }});
@@ -2164,7 +2152,7 @@ function renderSlopegraph() {{
     const yLo = sy(Math.max(0, c.tpe - c.ci_tpe)), yHi = sy(Math.min(ymax, c.tpe + c.ci_tpe));
     s += `<line x1="${{cx.toFixed(1)}}" y1="${{yLo.toFixed(1)}}" x2="${{cx.toFixed(1)}}" y2="${{yHi.toFixed(1)}}" stroke="${{col}}" stroke-width="3"/>`;
     s += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="6" fill="${{col}}" stroke="#fff" stroke-width="1.5"/>`;
-    s += `<text x="${{cx.toFixed(1)}}" y="${{H-12}}" fill="#14302a" font-size="11" text-anchor="middle">${{escXml(c.name.slice(0,18))}}</text>`;
+    s += `<text x="${{cx.toFixed(1)}}" y="${{H-12}}" fill="#f8fafc" font-size="11" text-anchor="middle">${{escXml(c.name.slice(0,18))}}</text>`;
   }});
   s += '</svg>';
   document.getElementById('chartSlope').innerHTML = s;
@@ -2177,26 +2165,26 @@ function renderTradeoff() {{
   const xmax = Math.max(1.0, Math.ceil((Math.max(...pts.map(p=>p.x), 1)*1.1)*2)/2);
   const ymax = Math.max(1.5, Math.ceil((Math.max(...pts.map(p=>p.y), 1.2)*1.15)*2)/2);
   const sx = v => pl + (v/xmax)*pw, sy = v => pt + ph - (v/ymax)*ph;
-  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}"><rect width="100%" height="100%" fill="#ffffff"/>`;
-  s += `<line x1="${{pl}}" y1="${{sy(1.0).toFixed(1)}}" x2="${{pl+pw}}" y2="${{sy(1.0).toFixed(1)}}" stroke="#456159" stroke-dasharray="4 4"/>`;
-  s += `<text x="${{pl+6}}" y="${{(sy(1.0)-4).toFixed(1)}}" fill="#456159" font-size="10">We = W (chuẩn 4% lỗi)</text>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}"><rect width="100%" height="100%" fill="#0b1120"/>`;
+  s += `<line x1="${{pl}}" y1="${{sy(1.0).toFixed(1)}}" x2="${{pl+pw}}" y2="${{sy(1.0).toFixed(1)}}" stroke="#f59e0b" stroke-dasharray="4 4"/>`;
+  s += `<text x="${{pl+6}}" y="${{(sy(1.0)-4).toFixed(1)}}" fill="#fcd34d" font-size="10">We = W (chuẩn 4% lỗi)</text>`;
   pts.forEach(p => {{
     const col = PAL[p.ci % PAL.length];
     s += `<circle cx="${{sx(p.x).toFixed(1)}}" cy="${{sy(p.y).toFixed(1)}}" r="5" fill="${{col}}" fill-opacity="0.8" data-tip="${{escXml(`${{p.name}}: MT=${{p.x}}s, We/W=${{p.y}}`)}}"/>`;
   }});
-  s += `<text x="${{pl+pw/2}}" y="${{H-10}}" fill="#14302a" font-size="11" text-anchor="middle">Movement Time (s)</text>`;
-  s += `<text x="16" y="${{pt+ph/2}}" fill="#14302a" font-size="11" text-anchor="middle" transform="rotate(-90 16 ${{pt+ph/2}})">We / W</text></svg>`;
+  s += `<text x="${{pl+pw/2}}" y="${{H-10}}" fill="#e2e8f0" font-size="11" text-anchor="middle">Movement Time (s)</text>`;
+  s += `<text x="16" y="${{pt+ph/2}}" fill="#e2e8f0" font-size="11" text-anchor="middle" transform="rotate(-90 16 ${{pt+ph/2}})">We / W</text></svg>`;
   document.getElementById('chartTradeoff').innerHTML = s;
 }}
 
 function renderMacKenzie() {{
   const keys = ['TRE','TAC','MDC','ODC','MV','ME'];
   const hasAny = DATA.conditions.some(c => keys.some(k => c.mackenzie[k] !== null && c.mackenzie[k] !== undefined));
-  if (!hasAny) {{ document.getElementById('chartMac').innerHTML = '<p style="color:#456159;font-size:13px">CSV không chứa cột quỹ đạo MacKenzie 2001 (chạy benchmark v3.5+ để thu dữ liệu quỹ đạo).</p>'; return; }}
+  if (!hasAny) {{ document.getElementById('chartMac').innerHTML = '<p style="color:#94a3b8;font-size:13px">CSV không chứa cột quỹ đạo MacKenzie 2001 (chạy benchmark v3.5+ để thu dữ liệu quỹ đạo).</p>'; return; }}
   const W=860, H=250, pl=54, pr=20, pt=22, pb=38, pw=W-pl-pr, ph=H-pt-pb;
   const maxVal = Math.max(1, ...DATA.conditions.flatMap(c => keys.map(k => Math.abs(c.mackenzie[k]||0))));
   const grpW = pw / keys.length, barW = Math.max(10, (grpW - 18) / Math.max(1, DATA.conditions.length));
-  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}"><rect width="100%" height="100%" fill="#ffffff"/>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}"><rect width="100%" height="100%" fill="#0b1120"/>`;
   keys.forEach((k, ki) => {{
     const gx = pl + ki * grpW + 9;
     DATA.conditions.forEach((c, ci) => {{
@@ -2204,7 +2192,7 @@ function renderMacKenzie() {{
       const col = PAL[ci % PAL.length];
       s += `<rect x="${{bx.toFixed(1)}}" y="${{by.toFixed(1)}}" width="${{(barW-2).toFixed(1)}}" height="${{bh.toFixed(1)}}" fill="${{col}}" rx="2" data-tip="${{escXml(`${{c.name}} · ${{k}} = ${{v.toFixed(2)}}`)}}"/>`;
     }});
-    s += `<text x="${{(pl + ki*grpW + grpW/2).toFixed(1)}}" y="${{H-12}}" fill="#14302a" font-size="11" text-anchor="middle">${{k}}</text>`;
+    s += `<text x="${{(pl + ki*grpW + grpW/2).toFixed(1)}}" y="${{H-12}}" fill="#f8fafc" font-size="11" text-anchor="middle">${{k}}</text>`;
   }});
   s += '</svg>';
   document.getElementById('chartMac').innerHTML = s;
@@ -2276,7 +2264,7 @@ def _clip_line_liang_barsky(
 
 
 def _render_fitts_svg_markup(grouped_trials: Dict[str, Sequence[FittsTrial]]) -> str:
-    palette = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
+    palette = ["#38bdf8", "#22c55e", "#f59e0b", "#a855f7", "#ef4444"]
     valid_groups = [(c, list(items)) for c, items in grouped_trials.items() if items]
     all_trials = [t for _, items in valid_groups for t in items]
 
@@ -2308,31 +2296,31 @@ def _render_fitts_svg_markup(grouped_trials: Dict[str, Sequence[FittsTrial]]) ->
 
     parts: List[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" fill="#ffffff"/>',
-        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="#ffffff" stroke="#8aa39a" stroke-width="1"/>',
-        f'<text x="{width / 2:.1f}" y="30" fill="#14302a" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="bold" text-anchor="middle">'
-        "Fitts&apos;s Law: MT = a + b × ID</text>",
+        '<rect width="100%" height="100%" fill="#0b1120"/>',
+        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="#0f172a" stroke="#334155" stroke-width="1"/>',
+        f'<text x="{width / 2:.1f}" y="30" fill="#f8fafc" font-family="Segoe UI, Arial" font-size="16" font-weight="bold" text-anchor="middle">'
+        "Fitts&apos;s Law Regression — MT = a + b · ID (ISO 9241-9)</text>",
     ]
 
     for step in range(6):
         xv = x_min + (x_max - x_min) * (step / 5.0)
         xp = sx(xv)
-        parts.append(f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" stroke="#dbe5e0"/>')
-        parts.append(f'<text x="{xp:.1f}" y="{pad_t + plot_h + 18}" fill="#456159" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle">{xv:.2f}</text>')
+        parts.append(f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" stroke="#1e293b" stroke-dasharray="4 4"/>')
+        parts.append(f'<text x="{xp:.1f}" y="{pad_t + plot_h + 18}" fill="#94a3b8" font-family="Consolas, monospace" font-size="11" text-anchor="middle">{xv:.2f}</text>')
 
         yv = y_min + (y_max - y_min) * (step / 5.0)
         yp = sy(yv)
-        parts.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#dbe5e0"/>')
-        parts.append(f'<text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#456159" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="end">{yv:.2f}</text>')
+        parts.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#1e293b" stroke-dasharray="4 4"/>')
+        parts.append(f'<text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#94a3b8" font-family="Consolas, monospace" font-size="11" text-anchor="end">{yv:.2f}</text>')
 
     axis_label_y = pad_t + plot_h + 40
     parts.append(
-        f'<text x="{pad_l + plot_w / 2:.1f}" y="{axis_label_y}" fill="#14302a" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle">'
-        "Index of Difficulty, ID (bits)</text>"
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{axis_label_y}" fill="#e2e8f0" font-family="Segoe UI, Arial" font-size="12" font-weight="bold" text-anchor="middle">'
+        "Index of Difficulty — ID (bits)</text>"
     )
     parts.append(
-        f'<text x="22" y="{pad_t + plot_h / 2:.1f}" fill="#14302a" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle" '
-        f'transform="rotate(-90 22 {pad_t + plot_h / 2:.1f})">Movement Time, MT (s)</text>'
+        f'<text x="22" y="{pad_t + plot_h / 2:.1f}" fill="#e2e8f0" font-family="Segoe UI, Arial" font-size="12" font-weight="bold" text-anchor="middle" '
+        f'transform="rotate(-90 22 {pad_t + plot_h / 2:.1f})">Movement Time — MT (s)</text>'
     )
 
     legend_y = axis_label_y + 24
@@ -2343,7 +2331,7 @@ def _render_fitts_svg_markup(grouped_trials: Dict[str, Sequence[FittsTrial]]) ->
         for t in items:
             cx, cy = sx(t.id_bits), sy(t.movement_time_sec)
             parts.append(
-                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.2" fill="{color}" fill-opacity="0.74" stroke="#ffffff" stroke-width="1"/>'
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.2" fill="{color}" fill-opacity="0.74" stroke="#0f172a" stroke-width="1"/>'
             )
 
         g_x0 = min(t.id_bits for t in items)
@@ -2370,13 +2358,13 @@ def _render_fitts_svg_markup(grouped_trials: Dict[str, Sequence[FittsTrial]]) ->
         short_cond = cond if len(cond) <= 28 else f"{cond[:25]}..."
         safe_cond = html.escape(short_cond, quote=True)
         label = (
-            f"{safe_cond}: MT = {reg.intercept_a:+.2f} + {reg.slope_b:.2f}×ID "
+            f"{safe_cond}: MT = {reg.intercept_a:+.2f} + {reg.slope_b:.2f}·ID "
             f"(R²={reg.r_squared:.3f}, TP={reg.throughput_bps:.2f}, TPe={reg.effective_throughput_bps:.2f} bits/s)"
         )
         lx = pad_l + 6
         parts.append(f'<rect x="{lx}" y="{legend_y - 10}" width="12" height="12" rx="2" fill="{color}"/>')
         parts.append(
-            f'<text x="{lx + 18}" y="{legend_y}" fill="#14302a" font-family="Segoe UI, Arial, sans-serif" font-size="11">{label}</text>'
+            f'<text x="{lx + 18}" y="{legend_y}" fill="#f8fafc" font-family="Segoe UI, Arial" font-size="11">{label}</text>'
         )
         legend_y += 22
 
@@ -2447,22 +2435,22 @@ class FittsBenchmarkApp:
         self.survey_response: Optional[SurveyResponse] = None
 
         self.root = tk.Tk()
-        self.root.title(f"Bài đo Fitts's Law: {condition}, {participant}, phiên {self.session}")
-        self.root.configure(bg=PAPER)
+        self.root.title(f"SENSE — Fitts's Law Benchmark ({condition} / {participant} / S{self.session})")
+        self.root.configure(bg="#0b1120")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.lbl_info = tk.Label(
             self.root,
-            text=f"Nhấp vào vòng tròn vàng để bắt đầu.",
-            fg=INK,
-            bg=PAPER,
-            font=font(self.root, 17, True),
+            text=f"[{condition} | {participant}] Nhấp vào vòng tròn màu xanh lá để bắt đầu bài đo Fitts's Law.",
+            fg="#f8fafc",
+            bg="#0b1120",
+            font=("Segoe UI", 11, "bold"),
             pady=8,
             wraplength=700,
         )
         self.lbl_info.pack()
 
-        self.canvas = tk.Canvas(self.root, width=720, height=600, bg=CARD, highlightthickness=0)
+        self.canvas = tk.Canvas(self.root, width=720, height=600, bg="#0f172a", highlightthickness=0)
         self.canvas.pack(padx=12, pady=(0, 12))
         self.canvas.bind("<Button-1>", self._on_click)
         self.canvas.bind("<Motion>", self._on_motion)
@@ -2531,19 +2519,17 @@ class FittsBenchmarkApp:
 
         if self._in_practice:
             self.lbl_info.configure(
-                text=f"Tập thử, chưa ghi kết quả. Vòng {self.step_idx}/{self.num_targets}",
-                fg=GREEN,
+                text=f"[TẬP THỬ — không ghi điểm] Mục tiêu {self.step_idx}/{self.num_targets} (ID={id_bits:.2f} bits)",
+                fg="#fde047",
             )
         else:
             self.lbl_info.configure(
                 text=(
-                    f"{self.condition}, {self.participant}, {mode_str}. Mức {self.config_idx + 1}/{len(self.configs)} "
-                    f"(ID={id_bits:.2f} bits), vòng {self.step_idx}/{self.num_targets}"
+                    f"[{self.condition} | {self.participant} | {mode_str}] Mức {self.config_idx + 1}/{len(self.configs)} "
+                    f"(ID={id_bits:.2f} bits) — Mục tiêu {self.step_idx}/{self.num_targets}"
                 ),
-                fg=INK,
+                fg="#f8fafc",
             )
-            if not self.trials and self.step_idx == 0:
-                self.lbl_info.configure(text="Nhấp vào vòng tròn vàng để bắt đầu.")
 
         for i in range(self.num_targets):
             x, y = self._target_pos(i, ring_r)
@@ -2554,14 +2540,14 @@ class FittsBenchmarkApp:
                 y - r,
                 x + r,
                 y + r,
-                fill=SUN if is_active else PAPER,
-                outline=INK if is_active else LINE,
+                fill="#22c55e" if is_active else "#1e293b",
+                outline="#86efac" if is_active else "#475569",
                 width=2,
             )
 
         if flash_miss:
             self._miss_border_id = self.canvas.create_rectangle(
-                3, 3, 717, 597, outline=CORAL, width=5
+                3, 3, 717, 597, outline="#ef4444", width=5
             )
             self._miss_flash_after_id = self.root.after(180, self._clear_miss_border)
 
@@ -2694,10 +2680,10 @@ class FittsBenchmarkApp:
 
         self.lbl_info.configure(
             text=(
-                f"Xong rồi. TP={reg.throughput_bps}, TPe={reg.effective_throughput_bps} bits/s, "
-                f"R²={reg.r_squared}, lỗi {reg.error_rate * 100:.1f}%. Đã lưu kết quả cạnh tệp CSV."
+                f"Hoàn tất! TP={reg.throughput_bps} | TPe={reg.effective_throughput_bps} bits/s | "
+                f"R²={reg.r_squared} | Lỗi={reg.error_rate * 100:.1f}% (Đã lưu CSV + SVG + Manifest)"
             ),
-            fg=GREEN,
+            fg="#4ade80",
         )
         if self.run_survey:
             SusTlxSurveyDialog(

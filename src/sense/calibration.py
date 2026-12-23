@@ -183,7 +183,7 @@ class EarAutoCalibrator:
             remaining_sec=self.open_duration_sec,
             blinks_detected=0,
             blinks_required=self.target_blinks,
-            message="Nhìn thẳng, mở mắt bình thường.",
+            message=f"Bước 1/2: Giữ mắt mở bình thường ({self.open_duration_sec:.0f}s)...",
         )
 
     def cancel(self) -> None:
@@ -201,7 +201,7 @@ class EarAutoCalibrator:
                 remaining_sec=0.0,
                 blinks_detected=0,
                 blinks_required=self.target_blinks,
-                message="Chưa căn chỉnh nháy mắt.",
+                message="Chưa bắt đầu hiệu chuẩn EAR.",
             )
 
         if self.phase in (CalibrationPhase.COMPLETED, CalibrationPhase.FAILED):
@@ -254,7 +254,7 @@ class EarAutoCalibrator:
                 remaining_sec=remaining,
                 blinks_detected=0,
                 blinks_required=self.target_blinks,
-                message=f"Nhìn thẳng, mở mắt bình thường. Còn {math.ceil(remaining)} giây.",
+                message=f"Bước 1/2: Mở mắt tự nhiên ({remaining:.1f}s)...",
             )
 
         return self._update_blink_phase(left_ear, right_ear, ts, valid_sample)
@@ -271,7 +271,8 @@ class EarAutoCalibrator:
     def _transition_to_blink_phase(self, timestamp: float) -> EarCalibrationStatus:
         if len(self._open_left) < self.min_open_samples:
             return self._fail(
-                "Chưa thấy rõ mắt bạn. Ngồi giữa khung hình, bật thêm đèn rồi thử lại."
+                f"Không đủ mẫu mở mắt ({len(self._open_left)}/{self.min_open_samples}). "
+                "Kiểm tra ánh sáng và giữ khuôn mặt trong khung hình."
             )
 
         self._left_open_med, self._left_open_std = _robust_open_baseline(self._open_left)
@@ -280,12 +281,14 @@ class EarAutoCalibrator:
 
         if max(self._left_open_std, self._right_open_std) > 0.085:
             return self._fail(
-                "Hình mắt bị nhấp nháy. Tránh lóa kính, bật thêm đèn rồi thử lại."
+                f"Tín hiệu mở mắt quá nhiễu (σ_L={self._left_open_std:.3f}, σ_R={self._right_open_std:.3f}). "
+                "Cải thiện ánh sáng hoặc tránh lóa kính rồi thử lại."
             )
 
         if open_avg < 0.14 or min(self._left_open_med, self._right_open_med) < 0.12:
             return self._fail(
-                "Mắt bạn đang khép quá nhỏ. Mở mắt tự nhiên, nhìn thẳng camera rồi thử lại."
+                f"Baseline EAR mở mắt quá thấp (Trái={self._left_open_med:.3f}, Phải={self._right_open_med:.3f}). "
+                "Hãy mở mắt tự nhiên nhìn thẳng camera."
             )
 
         self._left_enter_thr, self._left_exit_thr = self._eye_dynamic_thresholds(
@@ -305,7 +308,7 @@ class EarAutoCalibrator:
             remaining_sec=self.max_blink_wait_sec,
             blinks_detected=0,
             blinks_required=self.target_blinks,
-            message=f"Giờ nháy cả hai mắt {self.target_blinks} lần, thong thả thôi.",
+            message=f"Bước 2/2: Hãy nháy cả 2 mắt tự nhiên {self.target_blinks} lần (0/{self.target_blinks})...",
         )
 
     def _update_blink_phase(
@@ -368,15 +371,16 @@ class EarAutoCalibrator:
                         self._right_exit_thr = min(self._right_exit_thr, max(self._right_enter_thr + 0.012, right_ear - 0.005))
 
         if len(self._blinks) >= self.target_blinks:
-            return self._finalize(note="Xong. SENSE đã biết mắt bạn nháy thế nào.")
+            return self._finalize(note="Hiệu chuẩn EAR cá nhân hóa thành công.")
 
         if elapsed >= self.max_blink_wait_sec:
             if len(self._blinks) >= max(2, self.target_blinks - 1):
                 return self._finalize(
-                    note=f"Xong, dựa trên {len(self._blinks)} lần nháy."
+                    note=f"Hiệu chuẩn EAR hoàn tất với {len(self._blinks)}/{self.target_blinks} lần nháy."
                 )
             return self._fail(
-                f"Mới nhận được {len(self._blinks)} lần nháy. Thử lại, nhắm cả hai mắt rõ hơn một chút nhé."
+                f"Hết thời gian chờ nháy 2 mắt (mới nhận {len(self._blinks)}/{self.target_blinks} lần). "
+                "Hãy thử lại và nháy cả 2 mắt rõ hơn một chút."
             )
 
         progress = len(self._blinks) / self.target_blinks
@@ -387,8 +391,8 @@ class EarAutoCalibrator:
             blinks_detected=len(self._blinks),
             blinks_required=self.target_blinks,
             message=(
-                f"Nháy cả hai mắt. Được {len(self._blinks)} trên {self.target_blinks} lần, "
-                f"còn {remaining:.0f} giây."
+                f"Bước 2/2: Nháy cả 2 mắt tự nhiên ({len(self._blinks)}/{self.target_blinks}) "
+                f"— còn {remaining:.0f}s"
             ),
         )
 
@@ -402,7 +406,8 @@ class EarAutoCalibrator:
 
         if amp_avg < self.min_amplitude or min(amp_left, amp_right) < self.min_amplitude * 0.65:
             return self._fail(
-                "Chưa phân biệt được lúc mắt mở và lúc nhắm. Bật thêm đèn phía trước rồi thử lại."
+                f"Biên độ mở–nhắm quá nhỏ (ΔTrái={amp_left:.3f}, ΔPhải={amp_right:.3f}). "
+                "Thử tăng độ sáng khuôn mặt và hiệu chuẩn lại."
             )
 
         def _calc_eye_threshold(open_med: float, closed_med: float, open_std: float) -> Optional[float]:
@@ -418,7 +423,8 @@ class EarAutoCalibrator:
         right_thr = _calc_eye_threshold(self._right_open_med, closed_right, self._right_open_std)
         if left_thr is None or right_thr is None:
             return self._fail(
-                "Hình mắt chưa rõ. Giữ đầu yên, bật thêm đèn rồi thử lại."
+                "Tín hiệu mắt quá nhiễu (mở mắt và nhắm mắt chồng lấn). "
+                "Giữ đầu ổn định và đảm bảo đủ ánh sáng rồi thử lại."
             )
 
         avg_thr = round(0.5 * (left_thr + right_thr), 4)
@@ -438,11 +444,11 @@ class EarAutoCalibrator:
 
         hints: List[str] = []
         if self._left_open_std > 0.028 or self._right_open_std > 0.028:
-            hints.append("ánh sáng chập chờn")
+            hints.append("nhiễu ánh sáng/lóa kính")
         if min_amp < 0.09:
             hints.append("mắt hẹp")
         if asym > 0.28:
-            hints.append("hai mắt mở không đều")
+            hints.append("lệch độ mở 2 mắt")
 
         if quality_score >= 82:
             grade = f"Tốt ({quality_score}/100)"
@@ -450,14 +456,15 @@ class EarAutoCalibrator:
             grade = f"Khá ({quality_score}/100)"
         else:
             grade = f"Trung bình ({quality_score}/100)"
-        quality_label = f"{grade}" + (f", {', '.join(hints)}" if hints else "")
+        quality_label = f"{grade}" + (f" — {', '.join(hints)}" if hints else "")
 
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         result = EarCalibrationResult(
             success=True,
             reason=(
-                note + ("" if quality_score >= 60 else " Nhưng hình chưa rõ lắm, bật thêm đèn rồi làm lại thì tốt hơn.")
+                f"{note} Ngưỡng EAR={avg_thr:.3f} "
+                f"(Trái={left_thr:.3f}, Phải={right_thr:.3f}, WinkΔ={wink_diff:.3f}, Hyst={hyst_margin:.3f}) · {quality_label}."
             ),
             ear_threshold=avg_thr,
             left_ear_threshold=left_thr,

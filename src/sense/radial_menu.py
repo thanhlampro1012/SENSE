@@ -1,7 +1,11 @@
-"""Menu tròn tám ô, chọn bằng cách nghiêng đầu về phía ô muốn dùng.
+"""Radial Menu 2.0 — Đa trang, Tự thích ứng theo App đang focus (Context-Aware), Tia chỉ hướng & Chống hủy sớm.
 
-Hướng tính theo độ lệch của đầu kể từ lúc mở menu, nên mở ở mép hay góc màn hình vẫn với tới đủ tám ô.
-Về lại giữa và giữ yên là hủy. Trang đầu tiên tự đổi theo ứng dụng đang mở; hồ sơ có thể thêm trang riêng.
+Cải tiến Wave 3:
+- Điều khiển theo độ lệch đầu tương đối từ lúc mở `(cursor - open_cursor)` -> không chọn nhầm tức thì ở mép/góc màn hình!
+- Vẽ trực tiếp tia laser & chấm chỉ hướng trên Canvas để người dùng luôn thấy chính xác hướng ngắm đầu.
+- Sửa lỗi tự hủy sau 1.10s: Dwell-to-Cancel ở tâm chỉ kích hoạt SAU KHI rời tâm quay lại hoặc qua 2.2s đọc nhãn.
+- Đa trang & Context-Aware: tự nạp bộ lệnh phù hợp (`general`, `browser`, `editor`, `window`) + hỗ trợ trang tùy biến JSON.
+- Tái sử dụng 1 cửa sổ `Toplevel`, dirty-check `itemconfigure` (giảm >90% Tcl calls), scale bán kính theo DPI & guard stale-frame.
 """
 
 from __future__ import annotations
@@ -13,89 +17,78 @@ import time
 import tkinter as tk
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .look import CORAL, INK, PAPER, SUN, SUN_PALE, WHITE, Board, font
-
 IS_WINDOWS = sys.platform.startswith("win")
-KEY = "#010203"  # màu được Windows coi là trong suốt
-
-PAGE_NAMES: Dict[str, str] = {
-    "general": "Chung",
-    "browser": "Trình duyệt",
-    "editor": "Soạn thảo",
-    "spreadsheet": "Bảng tính",
-    "media": "Nghe nhìn",
-    "window": "Cửa sổ",
-}
 
 
 @dataclass(frozen=True)
 class RadialActionItem:
     action_id: str
     label: str
+    color: str
 
 
 DEFAULT_RADIAL_ITEMS: Tuple[RadialActionItem, ...] = (
-    RadialActionItem("right_click", "Chuột phải"),
-    RadialActionItem("double_click", "Nhấp đúp"),
-    RadialActionItem("toggle_drag", "Kéo thả"),
-    RadialActionItem("scroll_mode_toggle", "Cuộn"),
-    RadialActionItem("precision_toggle", "Ngắm chậm"),
-    RadialActionItem("virtual_keyboard", "Bàn phím"),
-    RadialActionItem("copy", "Sao chép"),
-    RadialActionItem("next_page", "Trang sau"),
+    RadialActionItem("right_click", "Chuột phải", "#0369a1"),
+    RadialActionItem("double_click", "Nhấp đúp", "#1d4ed8"),
+    RadialActionItem("toggle_drag", "Kéo thả", "#c2410c"),
+    RadialActionItem("scroll_mode_toggle", "Cuộn đầu", "#0f766e"),
+    RadialActionItem("precision_toggle", "Ngắm tinh", "#6d28d9"),
+    RadialActionItem("virtual_keyboard", "Phím ảo", "#475569"),
+    RadialActionItem("copy", "Sao chép", "#15803d"),
+    RadialActionItem("next_page", "Trang kế ↻", "#334155"),
 )
 
 CONTEXT_RADIAL_PAGES: Dict[str, Tuple[RadialActionItem, ...]] = {
     "general": DEFAULT_RADIAL_ITEMS,
     "browser": (
-        RadialActionItem("back", "Quay lại"),
-        RadialActionItem("browser_forward", "Đi tới"),
-        RadialActionItem("new_tab", "Tab mới"),
-        RadialActionItem("close_tab", "Đóng tab"),
-        RadialActionItem("scroll_mode_toggle", "Cuộn"),
-        RadialActionItem("precision_toggle", "Ngắm chậm"),
-        RadialActionItem("virtual_keyboard", "Bàn phím"),
-        RadialActionItem("next_page", "Trang sau"),
+        RadialActionItem("back", "Quay lại", "#0369a1"),
+        RadialActionItem("browser_forward", "Tiến tới", "#0284c7"),
+        RadialActionItem("new_tab", "Tab mới", "#15803d"),
+        RadialActionItem("close_tab", "Đóng tab", "#b91c1c"),
+        RadialActionItem("scroll_mode_toggle", "Cuộn đầu", "#0f766e"),
+        RadialActionItem("precision_toggle", "Ngắm tinh", "#6d28d9"),
+        RadialActionItem("virtual_keyboard", "Phím ảo", "#475569"),
+        RadialActionItem("next_page", "Trang kế ↻", "#334155"),
     ),
     "editor": (
-        RadialActionItem("copy", "Sao chép"),
-        RadialActionItem("paste", "Dán"),
-        RadialActionItem("undo", "Hoàn tác"),
-        RadialActionItem("redo", "Làm lại"),
-        RadialActionItem("save", "Lưu"),
-        RadialActionItem("select_all", "Chọn hết"),
-        RadialActionItem("virtual_keyboard", "Bàn phím"),
-        RadialActionItem("next_page", "Trang sau"),
+        RadialActionItem("copy", "Sao chép", "#15803d"),
+        RadialActionItem("paste", "Dán", "#047857"),
+        RadialActionItem("undo", "Hoàn tác", "#b45309"),
+        RadialActionItem("redo", "Làm lại", "#c2410c"),
+        RadialActionItem("save", "Lưu tệp", "#1d4ed8"),
+        RadialActionItem("select_all", "Chọn hết", "#6d28d9"),
+        RadialActionItem("virtual_keyboard", "Phím ảo", "#475569"),
+        RadialActionItem("next_page", "Trang kế ↻", "#334155"),
     ),
     "window": (
-        RadialActionItem("switch_window", "Đổi cửa sổ"),
-        RadialActionItem("monitor_warp", "Màn hình kế"),
-        RadialActionItem("win_snap_left", "Ghim trái"),
-        RadialActionItem("win_snap_right", "Ghim phải"),
-        RadialActionItem("volume_up", "Tăng tiếng"),
-        RadialActionItem("volume_down", "Giảm tiếng"),
-        RadialActionItem("speak_board", "Nói hộ"),
-        RadialActionItem("next_page", "Trang sau"),
+        RadialActionItem("switch_window", "Đổi cửa sổ", "#1d4ed8"),
+        RadialActionItem("monitor_warp", "Đổi màn", "#0369a1"),
+        RadialActionItem("win_snap_left", "Ghim trái", "#0f766e"),
+        RadialActionItem("win_snap_right", "Ghim phải", "#0f766e"),
+        RadialActionItem("volume_up", "Âm lượng +", "#15803d"),
+        RadialActionItem("volume_down", "Âm lượng -", "#b45309"),
+        RadialActionItem("mini_dock_toggle", "Thanh nổi", "#6d28d9"),
+        RadialActionItem("next_page", "Trang kế ↻", "#334155"),
     ),
     "spreadsheet": (
-        RadialActionItem("copy", "Sao chép"),
-        RadialActionItem("paste", "Dán"),
-        RadialActionItem("undo", "Hoàn tác"),
-        RadialActionItem("save", "Lưu"),
-        RadialActionItem("tab", "Ô sau"),
-        RadialActionItem("shift_tab", "Ô trước"),
-        RadialActionItem("precision_toggle", "Ngắm chậm"),
-        RadialActionItem("next_page", "Trang sau"),
+        RadialActionItem("copy", "Sao chép", "#15803d"),
+        RadialActionItem("paste", "Dán", "#047857"),
+        RadialActionItem("undo", "Hoàn tác", "#b45309"),
+        RadialActionItem("save", "Lưu tệp", "#1d4ed8"),
+        RadialActionItem("tab", "Ô kế", "#0369a1"),
+        RadialActionItem("shift_tab", "Ô trước", "#0284c7"),
+        RadialActionItem("precision_toggle", "Ngắm tinh", "#6d28d9"),
+        RadialActionItem("next_page", "Trang kế ↻", "#334155"),
     ),
     "media": (
-        RadialActionItem("media_play_pause", "Phát hoặc dừng"),
-        RadialActionItem("media_next", "Bài sau"),
-        RadialActionItem("media_prev", "Bài trước"),
-        RadialActionItem("volume_up", "Tăng tiếng"),
-        RadialActionItem("volume_down", "Giảm tiếng"),
-        RadialActionItem("volume_mute", "Tắt tiếng"),
-        RadialActionItem("scroll_mode_toggle", "Cuộn"),
-        RadialActionItem("next_page", "Trang sau"),
+        RadialActionItem("media_play_pause", "Phát / Dừng", "#15803d"),
+        RadialActionItem("media_next", "Bài kế", "#0369a1"),
+        RadialActionItem("media_prev", "Bài trước", "#0284c7"),
+        RadialActionItem("volume_up", "Âm lượng +", "#0f766e"),
+        RadialActionItem("volume_down", "Âm lượng -", "#b45309"),
+        RadialActionItem("volume_mute", "Tắt tiếng", "#b91c1c"),
+        RadialActionItem("scroll_mode_toggle", "Cuộn đầu", "#6d28d9"),
+        RadialActionItem("next_page", "Trang kế ↻", "#334155"),
     ),
 }
 
@@ -113,6 +106,7 @@ def build_radial_pages(
                 RadialActionItem(
                     action_id=str(it["action"]).strip(),
                     label=str(it["label"]).strip(),
+                    color=str(it.get("color", "#0369a1")).strip() or "#0369a1",
                 )
                 for it in raw_items[:8]
                 if isinstance(it, dict) and it.get("action") and it.get("label")
@@ -165,15 +159,15 @@ def clamp_radial_center(
 
 
 class RadialQuickMenu:
-    """Cửa sổ menu tròn; nhận vị trí con trỏ qua `update` và trả về việc đã chọn."""
+    """Menu hình quạt 8 ô không chạm thế hệ 2: tương đối theo đầu, tia chỉ hướng, đa trang Context-Aware & DPI-aware."""
 
     def __init__(
         self,
         master: tk.Misc,
         on_select: Callable[[str], None],
         items: Sequence[RadialActionItem] = DEFAULT_RADIAL_ITEMS,
-        inner_radius: int = 50,
-        outer_radius: int = 176,
+        inner_radius: int = 38,
+        outer_radius: int = 128,
         select_hold_sec: float = 0.55,
         custom_pages: Optional[Dict[str, List[Dict[str, str]]]] = None,
     ) -> None:
@@ -213,13 +207,13 @@ class RadialQuickMenu:
         self._win: Optional[tk.Toplevel] = None
         self._canvas: Optional[tk.Canvas] = None
         self._canvas_size: int = 0
-        self._wheel_id: Optional[int] = None
+        self._sector_ids: List[int] = []
+        self._label_ids: List[int] = []
+        self._progress_arc_id: Optional[int] = None
         self._center_label_id: Optional[int] = None
         self._page_label_id: Optional[int] = None
         self._aim_line_id: Optional[int] = None
         self._aim_dot_id: Optional[int] = None
-        self._base: Optional[Tuple[Tuple[int, int], Board]] = None
-        self._wheels: Dict[Tuple[int, int, int, int, bool], tk.PhotoImage] = {}
         self._hwnd: int = 0
 
     def set_custom_pages(self, custom_pages: Optional[Dict[str, List[Dict[str, str]]]]) -> None:
@@ -257,14 +251,15 @@ class RadialQuickMenu:
             win = tk.Toplevel(self._master)
             win.withdraw()
             win.overrideredirect(True)
-            win.configure(bg=KEY)
+            win.configure(bg="#010203")
             win.attributes("-topmost", True)
             if IS_WINDOWS:
                 try:
-                    win.wm_attributes("-transparentcolor", KEY)
+                    win.wm_attributes("-transparentcolor", "#010203")
+                    win.wm_attributes("-alpha", 0.94)
                 except tk.TclError:
                     pass
-            canvas = tk.Canvas(win, width=size, height=size, bg=KEY, highlightthickness=0, bd=0)
+            canvas = tk.Canvas(win, width=size, height=size, bg="#010203", highlightthickness=0, bd=0)
             canvas.pack()
             self._win = win
             self._canvas = canvas
@@ -275,85 +270,95 @@ class RadialQuickMenu:
 
         canvas = self._canvas
         canvas.delete("all")
-        n = max(1, len(self.items))
-        self._wheel_id = canvas.create_image(half, half, image=self._wheel(None, 0, False))
-        r_mid = self.inner_radius + (self.outer_radius - self.inner_radius) * 0.56
-        family = font(canvas, 16)[0]
-        big, small = -int(round(16 * scale)), -int(round(14 * scale))
+        self._sector_ids.clear()
+        self._label_ids.clear()
+
+        n = len(self.items)
+        step = 360.0 / max(1, n)
+        r_out = self.outer_radius
+        r_in = self.inner_radius
+        r_mid = (r_out + r_in) * 0.54
+        font_sz = max(8, int(round(8 * min(1.25, scale))))
+
         for i, item in enumerate(self.items):
-            angle = math.radians(i * 360.0 / n)
-            canvas.create_text(
-                half + r_mid * math.sin(angle),
-                half - r_mid * math.cos(angle),
-                text=item.label,
-                fill=INK,
-                width=int(84 * scale),
-                justify="center",
-                font=(family, big, "bold"),
+            center_cw = i * step
+            start_tk = 90.0 - (center_cw + step * 0.5)
+            arc_id = canvas.create_arc(
+                half - r_out,
+                half - r_out,
+                half + r_out,
+                half + r_out,
+                start=start_tk,
+                extent=step - 1.5,
+                style="pieslice",
+                fill="#0f172a",
+                outline="#334155",
+                width=2,
             )
-        self._aim_line_id = canvas.create_line(half, half, half, half, fill=INK, width=max(2, int(3 * scale)), capstyle="round")
-        dot = int(round(7 * scale))
+            self._sector_ids.append(arc_id)
+            rad = math.radians(center_cw - 90.0)
+            lx = half + r_mid * math.cos(rad)
+            ly = half + r_mid * math.sin(rad)
+            lbl_id = canvas.create_text(
+                lx,
+                ly,
+                text=item.label,
+                fill="#f8fafc",
+                font=("Segoe UI", font_sz, "bold"),
+            )
+            self._label_ids.append(lbl_id)
+
+        # Tia laser & chấm phản hồi hướng đầu trực tiếp trên Radial Menu
+        self._aim_line_id = canvas.create_line(half, half, half, half, fill="#38bdf8", width=2, dash=(4, 2))
         self._aim_dot_id = canvas.create_oval(
-            half - dot, half - dot, half + dot, half + dot, fill=CORAL, outline=WHITE, width=max(2, int(2 * scale))
+            half - 5, half - 5, half + 5, half + 5, fill="#38bdf8", outline="#f8fafc", width=2
+        )
+
+        # Vòng tròn tâm HỦY + tiến độ
+        canvas.create_oval(
+            half - r_in,
+            half - r_in,
+            half + r_in,
+            half + r_in,
+            fill="#1e293b",
+            outline="#64748b",
+            width=2,
+        )
+        self._progress_arc_id = canvas.create_arc(
+            half - r_in + 4,
+            half - r_in + 4,
+            half + r_in - 4,
+            half + r_in - 4,
+            start=90,
+            extent=0,
+            style="arc",
+            outline="#38bdf8",
+            width=4,
         )
         self._center_label_id = canvas.create_text(
             half,
-            half - int(9 * scale),
-            text="Hủy",
-            fill=WHITE,
-            width=int(80 * scale),
-            justify="center",
-            font=(family, big, "bold"),
+            half - 5,
+            text="HỦY",
+            fill="#e2e8f0",
+            font=("Segoe UI", font_sz, "bold"),
         )
-        page = PAGE_NAMES.get(self.current_page, self.current_page)
+        page_vi = {
+            "general": "Chung",
+            "browser": "Web",
+            "editor": "Soạn thảo",
+            "spreadsheet": "Bảng tính",
+            "media": "Giải trí",
+            "window": "Cửa sổ",
+        }.get(self.current_page, self.current_page)
         self._page_label_id = canvas.create_text(
-            half, half + int(13 * scale), text=page, fill=SUN_PALE, font=(family, small, "normal")
+            half,
+            half + 10,
+            text=page_vi,
+            fill="#94a3b8",
+            font=("Segoe UI", max(7, font_sz - 1)),
         )
         self._last_render_key = None
         self._last_pointer_key = None
-
-    def _wheel(self, lit: Optional[int], progress: int, cancelling: bool) -> tk.PhotoImage:
-        """Ảnh bánh xe: `lit` là ô đang chỉ vào, `progress` từ 0 đến 20."""
-        n = max(1, len(self.items))
-        key = (self._canvas_size, n, -1 if lit is None else lit, progress, cancelling)
-        image = self._wheels.get(key)
-        if image is None:
-            size, k = self._canvas_size, self._dpi_scale
-            c = size / 2.0
-            board = self._plate(size, n)
-            if lit is not None:
-                step = 360.0 / n
-                board.sector(
-                    c, c, self.inner_radius + 7 * k, self.outer_radius, (lit - 0.5) * step, (lit + 0.5) * step,
-                    5 * k, 9 * k, SUN,
-                )  # fmt: skip
-            if progress > 0:
-                r = self.inner_radius - 5 * k
-                board.ring(c, c, r, 7 * k, CORAL if cancelling else SUN, sweep=progress / 20.0)
-            image = board.photo(self._canvas)  # type: ignore[arg-type]
-            if len(self._wheels) > 220:
-                self._wheels.clear()
-            self._wheels[key] = image
-        return image
-
-    def _plate(self, size: int, n: int) -> Board:
-        """Bánh xe chưa chọn ô nào; vẽ một lần rồi chép lại."""
-        if self._base is None or self._base[0] != (size, n):
-            k = self._dpi_scale
-            c = size / 2.0
-            board = Board(size, size, KEY)
-            board.circle(c, c, self.outer_radius + 5 * k, INK)
-            step = 360.0 / n
-            for i in range(n):
-                board.sector(
-                    c, c, self.inner_radius + 7 * k, self.outer_radius, (i - 0.5) * step, (i + 0.5) * step,
-                    5 * k, 9 * k, PAPER,
-                )  # fmt: skip
-            self._base = ((size, n), board)
-        plate = self._base[1]
-        copy = Board(1, 1, KEY)
-        copy.w, copy.h, copy.a = plate.w, plate.h, plate.a.copy()
-        return copy
 
     def open(
         self,
@@ -366,7 +371,7 @@ class RadialQuickMenu:
         dpi_scale: float = 1.0,
         open_cursor_pos: Optional[Tuple[float, float]] = None,
     ) -> None:
-        """Mở menu quanh điểm neo và chọn trang hợp với ứng dụng đang dùng."""
+        """Mở Radial Menu 2.0 tại mục tiêu; tự chọn trang ngữ cảnh & tái sử dụng cửa sổ Toplevel."""
         self._dpi_scale = max(1.0, min(2.5, float(dpi_scale)))
         self._select_page(app_category if app_category in self._pages else "general")
 
@@ -440,7 +445,7 @@ class RadialQuickMenu:
         *,
         frame_age_sec: float = 0.0,
     ) -> Optional[str]:
-        """Trả về việc vừa chọn, `"next_page"`, `"cancel"` hoặc None."""
+        """Cập nhật ô theo độ lệch đầu tương đối + tia chỉ hướng; chống tự hủy sớm & chặn stale-frame."""
         if not self.is_open:
             return None
         if math.isfinite(frame_age_sec) and frame_age_sec > 0.35:
@@ -515,34 +520,35 @@ class RadialQuickMenu:
             pt_key = (int(round(px_local)), int(round(py_local)))
             if pt_key != self._last_pointer_key:
                 self._last_pointer_key = pt_key
-                dot = int(round(7 * self._dpi_scale))
                 if self._aim_line_id is not None:
-                    away = max(1.0, math.hypot(pt_key[0] - half, pt_key[1] - half))
-                    start = min(1.0, (self.inner_radius + 2.0) / away)
-                    self._canvas.coords(
-                        self._aim_line_id,
-                        half + (pt_key[0] - half) * start,
-                        half + (pt_key[1] - half) * start,
-                        pt_key[0],
-                        pt_key[1],
-                    )
+                    self._canvas.coords(self._aim_line_id, half, half, pt_key[0], pt_key[1])
                 if self._aim_dot_id is not None:
                     self._canvas.coords(
-                        self._aim_dot_id, pt_key[0] - dot, pt_key[1] - dot, pt_key[0] + dot, pt_key[1] + dot
+                        self._aim_dot_id,
+                        pt_key[0] - 5,
+                        pt_key[1] - 5,
+                        pt_key[0] + 5,
+                        pt_key[1] + 5,
                     )
 
-            # Chỉ đổi ảnh khi có gì khác khung trước.
-            render_key = (idx, int(progress * 20), cancelling, self.current_page)
-            if render_key != self._last_render_key and self._wheel_id is not None:
+            # Dirty-check giao diện ô & vòng tiến độ (tránh spam 240 Tcl calls/giây)
+            prog_bucket = int(round(progress * 40))
+            render_key = (idx, prog_bucket, cancelling, self.current_page)
+            if render_key != self._last_render_key:
                 self._last_render_key = render_key
-                self._canvas.itemconfigure(self._wheel_id, image=self._wheel(idx, int(progress * 20), cancelling))
-                label = self.items[idx].label if idx is not None else ("Đang hủy" if cancelling else "Hủy")
-                if self._center_label_id is not None and self._page_label_id is not None:
-                    self._canvas.itemconfigure(self._center_label_id, text=label)
-                    self._canvas.coords(
-                        self._center_label_id, half, half if idx is not None else half - int(9 * self._dpi_scale)
-                    )
-                    self._canvas.itemconfigure(self._page_label_id, state="hidden" if idx is not None else "normal")
+                for i, arc_id in enumerate(self._sector_ids):
+                    item = self.items[i]
+                    if i == idx:
+                        self._canvas.itemconfigure(arc_id, fill=item.color, outline="#f8fafc", width=3)
+                    else:
+                        self._canvas.itemconfigure(arc_id, fill="#0f172a", outline="#334155", width=2)
+                if self._progress_arc_id is not None:
+                    ext = -359.5 * progress if progress > 0.02 else 0.0
+                    arc_color = "#f87171" if cancelling else "#38bdf8"
+                    self._canvas.itemconfigure(self._progress_arc_id, extent=ext, outline=arc_color)
+                if self._center_label_id is not None:
+                    lbl = self.items[idx].label if idx is not None else ("HỦY..." if cancelling else "HỦY")
+                    self._canvas.itemconfigure(self._center_label_id, text=lbl)
 
         if selected_action is not None:
             if selected_action == "next_page":
@@ -584,9 +590,9 @@ class RadialQuickMenu:
                 pass
             self._win = None
             self._canvas = None
-            self._wheels.clear()
-            self._base = None
-            self._wheel_id = None
+            self._sector_ids.clear()
+            self._label_ids.clear()
+            self._progress_arc_id = None
             self._center_label_id = None
             self._page_label_id = None
             self._aim_line_id = None

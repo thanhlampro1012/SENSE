@@ -1,6 +1,6 @@
-; Inno Setup Script for SENSE v6.0.0
+; Inno Setup Script for SENSE v5.1.0 (Windows End-User Edition)
 #define MyAppName "SENSE"
-#define MyAppVersion "6.0.0"
+#define MyAppVersion "5.1.0"
 #define MyAppPublisher "Phạm Thành Lâm"
 #define MyAppURL "https://github.com/thanhlampro1012/SENSE"
 #define MyAppExeName "SENSE.exe"
@@ -29,7 +29,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Mở SENSE cùng Windows, thu sẵn xuống khay"; GroupDescription: "Khởi động:"; Flags: unchecked
+Name: "autostart"; Description: "Tự khởi động SENSE (chạy nền trên khay hệ thống) cùng Windows"; GroupDescription: "Tiện ích người dùng:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\SENSE\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

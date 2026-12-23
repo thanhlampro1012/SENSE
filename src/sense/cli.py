@@ -1,4 +1,4 @@
-"""Dòng lệnh của SENSE: mở cửa sổ chính, kiểm tra máy, đo đạc và phân tích kết quả."""
+"""Điểm khởi chạy CLI cho SENSE v5.1 — End-User Edition (Mic Wiring, App Icon, Model Manager, MSAA Snap, Tray, Wizard, Device Discovery & CHI Stats 2.0)."""
 
 from __future__ import annotations
 
@@ -47,192 +47,192 @@ from .voice_eval import format_voice_eval_report, run_voice_evaluation
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sense",
-        description="Điều khiển Windows bằng đầu, mắt và giọng nói tiếng Việt.",
+        description="SENSE v5.1 — Điều khiển máy tính Windows không chạm cho người dùng cuối & NCKH HCI (Mic Wiring, App Icon, Model Manager, MSAA Snap, Tray, Wizard & Voice 4.0)",
     )
     parser.add_argument(
         "--doctor",
         action="store_true",
-        help="Kiểm tra máy đã đủ camera, micro và các tệp cần thiết chưa.",
+        help="Chạy tự chẩn đoán hệ thống (DPI, Win32 ABI, UIPI/Admin, Webcam, Micro, MediaPipe, Offline ASR).",
     )
     parser.add_argument(
         "--demo",
         action="store_true",
-        help="Chạy với khuôn mặt giả lập, không cần camera.",
+        help="Chạy chế độ giả lập khuôn mặt (test ngay không cần webcam hoặc MediaPipe).",
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
         "--live",
         action="store_true",
-        help="Điều khiển chuột và phím thật ngay từ đầu.",
+        help="Bật điều khiển chuột/phím thật trên Windows (ghi đè dry_run trong profile).",
     )
     mode_group.add_argument(
         "--dry-run",
         action="store_true",
-        help="Chỉ tập, không động tới chuột thật.",
+        help="Ép chạy chế độ an toàn DRY-RUN (ghi đè profile).",
     )
     parser.add_argument(
         "--profile",
         type=Path,
         default=None,
-        help="Tệp hồ sơ JSON muốn dùng.",
+        help="Đường dẫn tới file JSON profile thích ứng người dùng (mặc định: config/default_profile.json).",
     )
     parser.add_argument(
         "--preset",
         choices=["balanced", "tremor_assist", "limited_neck", "dwell_only"],
         default=None,
-        help="Cách điều khiển: vừa phải, đầu hay rung, cổ xoay ít, không dùng giọng nói.",
+        help="Áp dụng nhanh 1 bộ preset thích ứng (balanced, tremor_assist, limited_neck, dwell_only).",
     )
     parser.add_argument(
         "--camera",
         type=int,
         default=None,
-        help="Số thứ tự camera, 0 là camera mặc định.",
+        help="Chỉ số webcam đầu vào (VD: 0 cho camera mặc định, 1 cho webcam USB rời).",
     )
     parser.add_argument(
         "--mirror-camera",
         action="store_true",
-        help="Lật ngang hình, dùng khi con trỏ chạy ngược chiều đầu.",
+        help="Lật ngang khung hình webcam (dùng cho webcam ảo hoặc camera đã lật ngược).",
     )
     parser.add_argument(
         "--pose-mode",
         choices=["pose_6dof", "nose_2d"],
         default=None,
-        help="Theo độ xoay đầu (pose_6dof) hay theo vị trí mũi (nose_2d).",
+        help="Chọn chế độ ánh xạ đầu: pose_6dof (chống lệch tâm/roll) hoặc nose_2d (fallback 2D).",
     )
     parser.add_argument(
         "--virtual-screen",
         action="store_true",
-        help="Cho con trỏ đi sang cả màn hình phụ.",
+        help="Mở rộng vùng điều khiển sang toàn bộ màn hình phụ (Virtual Screen).",
     )
     parser.add_argument(
         "--voice-engine",
         choices=["auto", "vosk", "faster_whisper", "google", "manual"],
         default=None,
-        help="Bộ nghe giọng nói. vosk và faster_whisper không cần mạng.",
+        help="Chọn bộ nhận diện giọng nói: auto, vosk (offline), faster_whisper (offline), google hoặc manual.",
     )
     parser.add_argument(
         "--vosk-model",
         type=str,
         default=None,
-        help="Thư mục model Vosk tiếng Việt.",
+        help="Đường dẫn thư mục model Vosk tiếng Việt offline.",
     )
     parser.add_argument(
         "--no-overlay",
         action="store_true",
-        help="Tắt vòng tròn quanh con trỏ.",
+        help="Tắt vòng tròn tiến độ Dwell nổi (Win32 Click-through Transparent Overlay).",
     )
     parser.add_argument(
         "--mini-dock",
         action="store_true",
-        help="Mở sẵn thanh nổi.",
+        help="Hiển thị sẵn Thanh nổi Mini-Dock (WS_EX_NOACTIVATE, hỗ trợ giữ Dwell).",
     )
     parser.add_argument(
         "--switch-scan",
         action="store_true",
-        help="Bật sẵn cách quét từng hàng, từng cột, chỉ cần một nút hoặc một cái nháy mắt.",
+        help="Bật sẵn chế độ Quét Công Tắc hàng–cột (Switch-Scanning Mode) cho trợ năng vận động nặng.",
     )
     parser.add_argument(
         "--tray",
         action="store_true",
-        help="Mở lên rồi thu ngay xuống khay.",
+        help="Khởi chạy ẩn xuống khay hệ thống Windows (System Tray).",
     )
     ui_mode_group = parser.add_mutually_exclusive_group()
     ui_mode_group.add_argument(
         "--simple",
         action="store_true",
-        help="Chỉ hiện những thứ cần dùng.",
+        help="Mở giao diện Chế độ Đơn giản gọn gàng cho người dùng phổ thông.",
     )
     ui_mode_group.add_argument(
         "--advanced",
         action="store_true",
-        help="Hiện đầy đủ các trang.",
+        help="Mở giao diện Chế độ Nâng cao đầy đủ thông số kỹ thuật.",
     )
     wiz_group = parser.add_mutually_exclusive_group()
     wiz_group.add_argument(
         "--wizard",
         action="store_true",
-        help="Mở lại bốn bước làm quen.",
+        help="Mở trình hướng dẫn thiết lập lần đầu (Onboarding Wizard 4 bước).",
     )
     wiz_group.add_argument(
         "--no-wizard",
         action="store_true",
-        help="Không tự mở bốn bước làm quen.",
+        help="Không tự mở hướng dẫn thiết lập lần đầu.",
     )
     parser.add_argument(
         "--no-snap",
         action="store_true",
-        help="Không cho con trỏ tự bám vào nút.",
+        help="Tắt lực hút mục tiêu thông minh Windows MSAA (Magnetic Target Snapping).",
     )
     parser.add_argument(
         "--list-devices",
         action="store_true",
-        help="Liệt kê camera và micro của máy (thêm --json nếu cần).",
+        help="Liệt kê danh sách Camera & Microphone khả dụng trên máy (hỗ trợ --json).",
     )
     parser.add_argument(
         "--list-models",
         action="store_true",
-        help="Xem các tệp nhận dạng đã tải chưa (thêm --json nếu cần).",
+        help="Liệt kê trạng thái các model AI ngoại tuyến (FaceLandmarker, Vosk VN; hỗ trợ --json).",
     )
     parser.add_argument(
         "--download-model",
         choices=sorted(MODEL_CATALOG.keys()),
         default=None,
-        help="Tải một tệp nhận dạng về máy.",
+        help="Tải model AI ngoại tuyến an toàn về thư mục SENSE models.",
     )
     parser.add_argument(
         "--record-session",
         type=Path,
         default=None,
-        help="Ghi số đo khuôn mặt (không ghi hình) ra tệp JSONL.",
+        help="Ghi toàn bộ khung hình FaceTelemetry ra file JSONL để tái lập & phân tích ngoại tuyến.",
     )
     parser.add_argument(
         "--replay-session",
         type=Path,
         default=None,
-        help="Phát lại tệp đã ghi bằng --record-session.",
+        help="Phát lại xác định từ file JSONL FaceTelemetry đã ghi (không cần webcam thật).",
     )
     parser.add_argument(
         "--eval-voice",
         nargs="?",
         const="__BUILTIN__",
         default=None,
-        help="Chấm phần hiểu tiếng Việt (WER, CER, F1) không cần micro.",
+        help="Chạy đánh giá offline Voice 4.0 (WER/CER, ITN, Command F1) không cần micro; có thể truyền file JSON tùy biến.",
     )
     parser.add_argument(
         "--benchmark-steering",
         action="store_true",
-        help="Mở bài đo Steering Law (Accot & Zhai 1997).",
+        help="Mở bài đo thực nghiệm Steering Law (Accot & Zhai 1997) cho đường hầm điều hướng.",
     )
     parser.add_argument(
         "--analyze-steering",
         type=Path,
         nargs="+",
         default=None,
-        help="Phân tích tệp CSV Steering Law, xuất Markdown.",
+        help="Phân tích một hoặc nhiều file CSV Steering Law và xuất báo cáo Markdown.",
     )
     parser.add_argument(
         "--list-profiles",
         action="store_true",
-        help="Liệt kê hồ sơ đã lưu trong %%APPDATA%%\\SENSE\\profiles.",
+        help="Liệt kê các tệp profile người dùng hiện có (%%APPDATA%%\\SENSE\\profiles và mặc định).",
     )
 
     # Nhóm lệnh đo & phân tích thực nghiệm Fitts's Law (ISO 9241-9 & MacKenzie 2001)
     parser.add_argument(
         "--benchmark",
         action="store_true",
-        help="Mở bài đo Fitts's Law (ISO 9241-9, MacKenzie 2001).",
+        help="Mở bài đo thực nghiệm Fitts's Law (ISO 9241-9 + quỹ đạo MacKenzie 2001).",
     )
     parser.add_argument(
         "--condition",
         type=str,
         default="sense_adaptive",
-        help="Tên cấu hình ghi vào CSV, ví dụ baseline.",
+        help="Tên cấu hình thực nghiệm gắn vào CSV (VD: baseline hoặc sense_adaptive).",
     )
     parser.add_argument(
         "--participant",
         type=str,
         default="P01",
-        help="Mã người tham gia, ví dụ P01.",
+        help="Mã người thử nghiệm cho bài đo Fitts's Law (VD: P01, P02).",
     )
     parser.add_argument(
         "--num-targets",

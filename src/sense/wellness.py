@@ -17,13 +17,6 @@ from pathlib import Path
 from typing import Any, Deque, Dict, Optional
 
 
-def _minutes(sec: float) -> str:
-    minutes = int(sec // 60)
-    if minutes < 1:
-        return "chưa tới một phút"
-    return f"{minutes} phút" if minutes < 60 else f"{minutes // 60} giờ {minutes % 60} phút"
-
-
 @dataclass
 class WellnessSnapshot:
     session_duration_sec: float
@@ -178,18 +171,22 @@ class ErgonomicWellnessMonitor:
         close_warn = self._too_close_streak_sec >= 15.0
         break_due = (ts - (self._last_break_ts or self._start_ts)) >= self.break_interval_sec
 
+        alerts: list[str] = []
         if break_due:
-            summary = "Mắt làm việc lâu rồi. Nhìn ra xa chừng hai mươi giây nhé."
-        elif close_warn:
-            summary = "Bạn đang ngồi hơi gần màn hình."
-        elif neck_warn:
-            summary = "Cổ bạn nghiêng khá lâu rồi. Ngồi lại cho thẳng rồi bấm Lấy giữa."
-        elif dry_eye:
-            summary = f"Bạn chớp mắt hơi ít, chừng {bpm:.0f} lần mỗi phút."
+            alerts.append("Nghỉ mắt 20s (20-20-20)")
+        if dry_eye:
+            alerts.append(f"Chớp mắt ít ({bpm:.1f}/phút)")
+        if neck_warn:
+            alerts.append("Cổ nghiêng/gập lâu — nên Định tâm")
+        if close_warn:
+            alerts.append("Ngồi quá gần màn hình")
+
+        if alerts:
+            summary = "Nhắc sức khỏe: " + " · ".join(alerts)
         elif elapsed >= 15.0:
-            summary = f"Bạn đã dùng được {_minutes(elapsed)}, chớp mắt {bpm:.0f} lần mỗi phút."
+            summary = f"Sức khỏe: Tốt · Chớp mắt {bpm:.1f}/phút · Cổ mỏi {self._neck_strain_total_sec:.0f}s"
         else:
-            summary = ""
+            summary = "Sức khỏe: Đang theo dõi tư thế & chớp mắt..."
 
         self._last_snapshot = WellnessSnapshot(
             session_duration_sec=round(elapsed, 1),

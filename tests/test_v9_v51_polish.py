@@ -66,7 +66,7 @@ class _FakeHttpResp:
 
 class TestV51PolishAndBugFixes(unittest.TestCase):
     def test_version_and_app_icon_valid_ico(self) -> None:
-        self.assertEqual(SENSE_VERSION, "6.0.0")
+        self.assertEqual(SENSE_VERSION, "5.1.0")
         self.assertEqual(CURRENT_SCHEMA_VERSION, "3.0")
         icon = resolve_app_icon_path()
         self.assertIsNotNone(icon)
@@ -306,7 +306,7 @@ class TestV51PolishAndBugFixes(unittest.TestCase):
         iss_txt = (ROOT / "packaging" / "sense_installer.iss").read_text(encoding="utf-8")
         self.assertIn("sense.ico", spec_txt)
         self.assertIn("sense.model_manager", spec_txt)
-        self.assertIn('MyAppVersion "6.0.0"', iss_txt)
+        self.assertIn('MyAppVersion "5.1.0"', iss_txt)
         self.assertIn("SetupIconFile", iss_txt)
 
 

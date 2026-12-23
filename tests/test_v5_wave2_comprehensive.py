@@ -452,10 +452,10 @@ class TestWave2Win32ABIAccessibilityAndDoctor(unittest.TestCase):
         spec_1x = compute_overlay_render_spec(500, 400, 0.5, cfg, precision_mode=True, dpi_scale=1.0)
         spec_2x = compute_overlay_render_spec(500, 400, 0.5, cfg, precision_mode=True, dpi_scale=2.0)
         self.assertGreater(spec_2x.window_size, spec_1x.window_size)
-        self.assertEqual(spec_2x.badge_text, "Ngắm chậm")
+        self.assertEqual(spec_2x.badge_text, "NGẮM TINH")
 
         spec_scroll = compute_overlay_render_spec(500, 400, 0.8, cfg, scroll_mode=True)
-        self.assertEqual(spec_scroll.badge_text, "Đang cuộn")
+        self.assertEqual(spec_scroll.badge_text, "CUỘN ĐẦU")
         self.assertEqual(spec_scroll.arc_extent_deg, 0.0)
 
         # 2. Radial Quick Menu hình học 8 ô & kẹp mép màn hình

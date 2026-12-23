@@ -24,7 +24,6 @@ from pathlib import Path
 import queue
 import re
 import threading
-import time
 import unicodedata
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
@@ -2081,7 +2080,7 @@ class FasterWhisperOfflineBackend(BaseSpeechBackend):
                         on_transcript(text)
                 except Exception as exc:
                     if on_status and not worker_stop.is_set():
-                        on_status(f"Whisper gặp lỗi: {exc}")
+                        on_status(f"Lỗi giải mã Whisper: {exc}")
 
         worker = threading.Thread(target=_worker, daemon=True, name="sense-whisper-worker")
         worker.start()
@@ -2156,7 +2155,7 @@ class GoogleSpeechBackend(BaseSpeechBackend):
         recognizer = sr.Recognizer()
         recognizer.operation_timeout = 5.0
         if on_status:
-            on_status("Đang nghe qua Google, cần có mạng.")
+            on_status(f"Online Google STT ({self.cfg.language})")
         consecutive_errors = 0
         sr_dev_idx: Optional[int] = None
         if int(self.cfg.microphone_index) >= 0:
@@ -2194,7 +2193,7 @@ class GoogleSpeechBackend(BaseSpeechBackend):
                 except Exception as exc:
                     consecutive_errors += 1
                     if on_status and not stop_event.is_set():
-                        on_status("Mất kết nối tới Google. Đang thử lại.")
+                        on_status(f"Google STT gián đoạn: {exc}")
                     if consecutive_errors >= 5:
                         break
                     stop_event.wait(0.5)
@@ -2237,15 +2236,7 @@ class VoiceListener:
         self.available = False
         self.active_engine = "manual"
         self.dictation_mode = False
-        self.status_message = "Micro chưa bật."
-        self._hush_until = 0.0
-
-    def hush(self, seconds: float) -> None:
-        """Bỏ qua những gì nghe được trong lúc chính SENSE đang nói ra loa."""
-        self._hush_until = max(self._hush_until, time.monotonic() + max(0.0, float(seconds)))
-
-    def _deaf(self, stop_event: threading.Event) -> bool:
-        return stop_event.is_set() or time.monotonic() < self._hush_until
+        self.status_message = "Chưa bật"
 
     def rollback_last_dictation_chunk(self) -> None:
         """Được HUD gọi khi SafeOSController từ chối gõ (paused/UIPI) để Shadow Buffer không lệch màn hình."""
@@ -2272,7 +2263,7 @@ class VoiceListener:
         has_audio = _has_module("sounddevice") or _has_module("pyaudio")
 
         if req == "manual":
-            return None, "Chỉ nhận lệnh gõ tay."
+            return None, "Chế độ nhập lệnh/gõ thử trên HUD (manual)"
 
         if req in ("auto", "vosk"):
             model_path = resolve_vosk_model_path(self.cfg.vosk_model_path)
@@ -2281,35 +2272,35 @@ class VoiceListener:
                     VoskOfflineBackend(
                         self.cfg, model_path, grammar_phrases=self.router.all_command_phrases()
                     ),
-                    "Đang nghe, không cần mạng.",
+                    f"Offline Vosk ({model_path.name})",
                 )
             if req == "vosk":
                 return (
                     None,
-                    "Chưa nghe được: thiếu gói vosk hoặc tệp tiếng Việt. Mở Xem hướng dẫn để tải.",
+                    "Thiếu vosk, sounddevice/pyaudio hoặc model Vosk hợp lệ (dùng ô nhập HUD)",
                 )
 
         if req in ("auto", "faster_whisper"):
             if _has_module("faster_whisper") and has_audio:
                 return (
                     FasterWhisperOfflineBackend(self.cfg),
-                    "Đang nghe bằng Whisper, không cần mạng.",
+                    f"Offline Faster-Whisper ({self.cfg.whisper_model})",
                 )
             if req == "faster_whisper":
                 return (
                     None,
-                    "Chưa nghe được: thiếu gói faster-whisper hoặc sounddevice.",
+                    "Thiếu faster-whisper hoặc sounddevice/pyaudio (dùng ô nhập HUD)",
                 )
 
         if req in ("auto", "google"):
             if _has_module("speech_recognition") and _has_module("pyaudio"):
-                return GoogleSpeechBackend(self.cfg), "Đang nghe qua Google, cần có mạng."
+                return GoogleSpeechBackend(self.cfg), f"Online Google STT ({self.cfg.language})"
             if req == "google":
-                return None, "Chưa nghe được: thiếu gói SpeechRecognition hoặc PyAudio."
+                return None, "Thiếu SpeechRecognition hoặc PyAudio (dùng ô nhập HUD)"
 
         return (
             None,
-            "Chưa nghe được tiếng Việt. Mở Xem hướng dẫn trong trang Máy để tải phần này.",
+            "Chế độ nhập tay HUD (cài vosk hoặc faster-whisper + sounddevice để nghe offline)",
         )
 
     def start(self) -> bool:
@@ -2319,7 +2310,7 @@ class VoiceListener:
             if not self.cfg.enabled:
                 self.available = False
                 self.active_engine = "disabled"
-                self._set_status("Micro đang tắt.")
+                self._set_status("Đã tắt trong profile")
                 return False
 
             backend, message = self.select_backend()
@@ -2362,9 +2353,9 @@ class VoiceListener:
         try:
             backend.run_loop(
                 stop_event=stop_event,
-                on_transcript=lambda txt: None if self._deaf(stop_event) else self._handle_transcript(txt),
+                on_transcript=lambda txt: None if stop_event.is_set() else self._handle_transcript(txt),
                 on_partial=(
-                    (lambda p: None if self._deaf(stop_event) else self.on_partial(p))
+                    (lambda p: None if stop_event.is_set() else self.on_partial(p))
                     if self.on_partial is not None
                     else None
                 ),
@@ -2373,7 +2364,7 @@ class VoiceListener:
         except Exception as exc:
             if not stop_event.is_set():
                 self.available = False
-                self._set_status(f"Micro gặp lỗi: {exc}")
+                self._set_status(f"Lỗi micro ({backend.name}): {exc}")
 
     def _set_status(self, msg: str) -> None:
         self.status_message = msg

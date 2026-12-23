@@ -57,7 +57,7 @@ _ID_EXIT = 1099
 
 def format_tray_tooltip(text: str, max_len: int = 127) -> str:
     """Cắt gọn chuỗi tooltip cho Win32 ``NOTIFYICONDATAW.szTip`` (tối đa 127 ký tự)."""
-    cleaned = " ".join(str(text or "SENSE").replace("\r", " ").replace("\n", " ").split())
+    cleaned = " ".join(str(text or "SENSE v5.0").replace("\r", " ").replace("\n", " ").split())
     if len(cleaned) <= max_len:
         return cleaned
     return cleaned[: max(1, max_len - 1)] + "…"
@@ -113,26 +113,26 @@ def set_autostart_enabled(
     if _store is not None:
         if enabled:
             _store[app_name] = cmd
-            return True, f"SENSE sẽ mở cùng Windows bằng lệnh: {cmd}"
+            return True, f"Đã bật tự khởi động: {cmd}"
         _store.pop(app_name, None)
-        return True, "SENSE không còn mở cùng Windows."
+        return True, "Đã tắt tự khởi động cùng Windows."
 
     if not IS_WINDOWS:
-        return False, "Việc này chỉ làm được trên Windows."
+        return False, "Tự khởi động Registry chỉ hỗ trợ trên Windows."
     try:
         import winreg
 
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
                 winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, cmd)
-                return True, "SENSE sẽ mở cùng Windows."
+                return True, "Đã bật tự khởi động SENSE cùng Windows."
             try:
                 winreg.DeleteValue(key, app_name)
             except FileNotFoundError:
                 pass
-            return True, "SENSE không còn mở cùng Windows."
+            return True, "Đã tắt tự khởi động SENSE cùng Windows."
     except OSError as exc:
-        return False, f"Windows không cho đổi mục này: {exc}"
+        return False, f"Không thể cập nhật Registry tự khởi động: {exc}"
 
 
 if IS_WINDOWS:
@@ -195,7 +195,7 @@ class WindowsSystemTray:
     def __init__(
         self,
         *,
-        tooltip: str = "SENSE",
+        tooltip: str = "SENSE v5.1",
         icon_path: Optional[Path] = None,
         on_toggle_window: Optional[Callable[[], None]] = None,
         on_toggle_pause: Optional[Callable[[], None]] = None,
@@ -287,34 +287,34 @@ class WindowsSystemTray:
         if not menu:
             return
         try:
-            win_label = "Ẩn cửa sổ" if state.get("window_visible", True) else "Hiện cửa sổ"
+            win_label = "Ẩn cửa sổ điều khiển" if state.get("window_visible", True) else "Hiện cửa sổ điều khiển"
             user32.AppendMenuW(menu, _MF_STRING, _ID_TOGGLE_WINDOW, win_label)
             user32.AppendMenuW(
                 menu,
                 _MF_STRING | (_MF_CHECKED if state.get("paused") else 0),
                 _ID_TOGGLE_PAUSE,
-                "Tạm dừng (F8)",
+                "Tạm dừng điều khiển (F8)",
             )
             user32.AppendMenuW(
                 menu,
                 _MF_STRING | (_MF_CHECKED if state.get("mini_dock") else 0),
                 _ID_TOGGLE_MINI_DOCK,
-                "Thanh nổi",
+                "Thanh nổi Mini-Dock",
             )
             user32.AppendMenuW(menu, _MF_SEPARATOR, 0, None)
-            user32.AppendMenuW(menu, _MF_STRING, _ID_QUICK_CALIBRATE, "Căn chỉnh độ rộng xoay đầu")
-            user32.AppendMenuW(menu, _MF_STRING, _ID_OPEN_WIZARD, "Xem hướng dẫn")
+            user32.AppendMenuW(menu, _MF_STRING, _ID_QUICK_CALIBRATE, "Hiệu chuẩn đầu nhanh (4s)")
+            user32.AppendMenuW(menu, _MF_STRING, _ID_OPEN_WIZARD, "Hướng dẫn thiết lập lần đầu")
             user32.AppendMenuW(
                 menu,
                 _MF_STRING | (_MF_CHECKED if state.get("simple_mode") else 0),
                 _ID_TOGGLE_SIMPLE_MODE,
-                "Chỉ hiện những thứ cần dùng",
+                "Chế độ đơn giản",
             )
             user32.AppendMenuW(
                 menu,
                 _MF_STRING | (_MF_CHECKED if state.get("autostart") else 0),
                 _ID_TOGGLE_AUTOSTART,
-                "Mở cùng Windows",
+                "Tự khởi động cùng Windows",
             )
             user32.AppendMenuW(menu, _MF_SEPARATOR, 0, None)
             user32.AppendMenuW(menu, _MF_STRING, _ID_EXIT, "Thoát SENSE")

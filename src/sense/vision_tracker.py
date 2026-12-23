@@ -180,14 +180,14 @@ def extract_telemetry_from_landmarks(
     if not pose.valid:
         quality = "fallback-2d"
         score -= 45
-        hints.append("chỉ thấy vị trí mũi, chưa thấy độ xoay đầu")
+        hints.append("mất 6-DOF (dùng 2D)")
     else:
         reproj_norm = pose.reprojection_error_px / eye_dist_px
         if reproj_norm > 0.10:
             score -= min(35, int((reproj_norm - 0.10) * 280))
             if reproj_norm > 0.14:
                 quality = "noisy-pose"
-                hints.append("hình bị nhiễu hoặc kính lóa")
+                hints.append("nhiễu landmark/lóa kính")
         if pose.tz_mm < 320.0:
             quality = "too-close"
             score -= 22
@@ -198,7 +198,7 @@ def extract_telemetry_from_landmarks(
             hints.append("ngồi hơi xa camera")
         elif pose.reprojection_error_px > 14.0 and quality == "ok":
             quality = "noisy-pose"
-            hints.append("đầu rung nhiều")
+            hints.append("nhiễu tư thế")
     if min(left_ear, right_ear) < 0.08 and max(left_ear, right_ear) < 0.12:
         score -= 10
     quality_score = max(0, min(100, int(score)))
@@ -474,7 +474,7 @@ class WebcamFaceTracker(BaseVisionTracker):
         if self._thread is not None or self._cap is not None:
             self.close()
         if self._thread is not None and self._thread.is_alive():
-            raise RuntimeError("Camera cũ chưa đóng hẳn, chờ một lát rồi thử lại.")
+            raise RuntimeError("Luồng webcam cũ chưa dừng hẳn; hãy thử lại sau giây lát.")
 
         try:
             import cv2  # type: ignore
@@ -489,7 +489,7 @@ class WebcamFaceTracker(BaseVisionTracker):
         self._mp = mp
         cap = self._open_camera(cv2)
         if cap is None:
-            raise RuntimeError("Không mở được camera. Kiểm tra dây cắm, hoặc tắt ứng dụng khác đang dùng camera.")
+            raise RuntimeError(f"Không mở được webcam index={self.camera_index}.")
 
         try:
             self._init_mediapipe_detector(mp)

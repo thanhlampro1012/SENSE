@@ -204,7 +204,7 @@ class TestV5EndUserEdition(unittest.TestCase):
         self.assertAlmostEqual(updated.filter.deadzone_px, 10.0, places=2)
 
     def test_config_v5_clamping_backward_compat_and_parity(self) -> None:
-        self.assertEqual(SENSE_VERSION, "6.0.0")
+        self.assertEqual(SENSE_VERSION, "5.1.0")
         self.assertEqual(CURRENT_SCHEMA_VERSION, "3.0")
 
         p_repo = SenseProfile.from_json(ROOT / "config" / "default_profile.json")
@@ -266,7 +266,7 @@ class TestV5EndUserEdition(unittest.TestCase):
             self.assertTrue(path.is_file(), msg=f"Thiếu file: {path}")
             self.assertGreater(path.stat().st_size, 50, msg=f"File rỗng bất thường: {path}")
         self.assertIn("MIT License", (ROOT / "LICENSE").read_text(encoding="utf-8"))
-        self.assertIn("tiếng Việt", (ROOT / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("Voice 4.0", (ROOT / "README.md").read_text(encoding="utf-8"))
 
     def test_magnetic_snap_nan_and_outside_radius_safe(self) -> None:
         target = SnapTarget(left=100, top=100, width=40, height=24, role=43)
