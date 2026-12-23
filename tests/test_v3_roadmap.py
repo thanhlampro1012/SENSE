@@ -357,7 +357,7 @@ class TestClickThroughOverlay(unittest.TestCase):
         self.assertEqual(spec.top + spec.center, 400)
         # Không bao giờ wrap về -360.0 (lỗi biến mất cung trong Tk Canvas)
         self.assertAlmostEqual(spec.arc_extent_deg, -359.5, places=2)
-        self.assertEqual(spec.badge_text, "GÕ CHỮ")
+        self.assertEqual(spec.badge_text, "Gõ chữ")
 
         # Ẩn khi show_in_dry_run=False trong chế độ dry_run
         cfg_no_dry = OverlayConfig(enabled=True, show_in_dry_run=False)

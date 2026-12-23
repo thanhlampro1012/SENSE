@@ -133,6 +133,9 @@
     "magnetic_snap_strength": 0.45,
     "magnetic_snap_radius_px": 34.0,
     "simple_mode": false,
+    "portrait": 0,
+    "preset": "balanced",
+    "phrases": [],
     "onboarding_completed": false,
     "minimize_to_tray": true,
     "autostart_windows": false
@@ -246,6 +249,8 @@
       "precision_toggle": [
         "chậm lại",
         "cham lai",
+        "ngắm chậm",
+        "ngam cham",
         "ngắm tinh",
         "ngam tinh",
         "tinh chỉnh",
@@ -262,6 +267,8 @@
         "scroll mode"
       ],
       "radial_menu": [
+        "menu tròn",
+        "menu tron",
         "menu nhanh",
         "bảng lệnh",
         "bang lenh",
@@ -297,7 +304,15 @@
         "chuyen man hinh",
         "next monitor"
       ],
+      "speak_board": [
+        "nói hộ",
+        "noi ho",
+        "bảng câu nói",
+        "bang cau noi"
+      ],
       "recenter_pose": [
+        "lấy giữa",
+        "lay giua",
         "định tâm",
         "dinh tam",
         "về giữa",

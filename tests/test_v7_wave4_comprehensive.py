@@ -367,7 +367,7 @@ class TestWave4BranchBNewFeaturesAndCLI(unittest.TestCase):
             self.assertGreaterEqual(metrics["dwell_clicks"], 1)
 
     def test_cli_flags_anonymize_sync_and_profile_parity(self) -> None:
-        self.assertEqual(SENSE_VERSION, "5.1.0")
+        self.assertEqual(SENSE_VERSION, "6.0.0")
         self.assertEqual(CURRENT_SCHEMA_VERSION, "3.0")
         p_repo = SenseProfile.from_json(ROOT / "config" / "default_profile.json")
         p_pkg = SenseProfile.from_json(ROOT / "src" / "sense" / "data" / "default_profile.json")

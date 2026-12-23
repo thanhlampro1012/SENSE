@@ -1,4 +1,4 @@
-"""Quản lý & tải model AI ngoại tuyến an toàn cho SENSE v5.1 (100% Python stdlib, chống Zip-Slip).
+"""Quản lý & tải model AI ngoại tuyến an toàn cho SENSE (100% Python stdlib, chống Zip-Slip).
 
 Hỗ trợ kiểm tra trạng thái và tải trực tiếp:
 - ``face_landmarker``: MediaPipe FaceLandmarker Tasks model (~3.8 MB).

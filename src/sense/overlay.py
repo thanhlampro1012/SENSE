@@ -1,13 +1,7 @@
-"""Click-through Transparent Overlay (Win32 Layered Window) hiển thị vòng tiến độ Dwell quanh con trỏ thật.
+"""Vòng tròn bám theo con trỏ thật, cho biết đã giữ yên được bao lâu và SENSE đang ở chế độ nào.
 
-Cải tiến Wave 2:
-- Sửa chuẩn ABI Win32 `BOOL` (`ctypes.c_int`) thay cho `ctypes.c_bool` 1-byte.
-- Không spam `SetWindowPos(HWND_TOPMOST)` 30 lần/giây: dùng `SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE`
-  khi di chuyển từng frame để không làm nháy context menu / UniKey / IME; chỉ tái khẳng định TOPMOST và tự phục hồi
-  click-through mỗi 2s.
-- Tự động scale kích thước vùng vẽ theo DPI (100%–200%) & hỗ trợ đổi `cfg.radius_px` lúc runtime, tránh cắt cụt badge.
-- Vẽ nền pill tối mờ sau chữ badge để khử hoàn toàn viền răng cưa ClearType trên ColorKey và đạt tương phản cao.
-- Bổ sung badge cho chế độ `NGẮM TINH`, `CUỘN ĐẦU` và `VẮNG MẶT`.
+Cửa sổ trong suốt, cú nhấp đi xuyên qua, không cướp focus. Vị trí cập nhật theo từng khung hình, còn
+thứ tự cửa sổ chỉ khẳng định lại mỗi 2 giây để không làm nháy menu và bộ gõ.
 """
 
 from __future__ import annotations
@@ -17,9 +11,11 @@ from dataclasses import dataclass
 import sys
 import time
 import tkinter as tk
-from typing import Any, Optional, Tuple
+from tkinter import font as tkfont
+from typing import Any, Dict, Optional, Tuple
 
 from .config import OverlayConfig
+from .look import CORAL, GREEN, INK, MUTED, SUN_PALE, WHITE, Board, font
 
 IS_WINDOWS = sys.platform.startswith("win")
 WIN32_BOOL = ctypes.c_int
@@ -279,61 +275,27 @@ def compute_overlay_render_spec(
 
     arc_extent = -359.5 * eff_prog if eff_prog > 0.01 else 0.0
 
+    ring_color, badge_text = CORAL, "Gõ chữ" if dictation_mode else ("Đang tập" if dry_run else "")
     if paused:
-        ring_color = "#ef4444"
-        track_color = "#991b1b"
-        badge_text = "PAUSE"
-        badge_color = "#fca5a5"
+        ring_color, badge_text = MUTED, "Đang nghỉ"
     elif away_paused:
-        ring_color = "#94a3b8"
-        track_color = "#475569"
-        badge_text = "VẮNG MẶT"
-        badge_color = "#cbd5e1"
+        ring_color, badge_text = MUTED, "Không thấy bạn"
     elif override_active:
-        ring_color = "#fde047"
-        track_color = "#854d0e"
-        badge_text = "CHUỘT THẬT"
-        badge_color = "#fde047"
+        ring_color, badge_text = INK, "Nhường chuột"
     elif uipi_blocked:
-        ring_color = "#fb7185"
-        track_color = "#881337"
-        badge_text = "ADMIN/UIPI"
-        badge_color = "#fda4af"
+        ring_color, badge_text = CORAL, "Windows chặn"
     elif scroll_mode:
-        ring_color = "#2dd4bf"
-        track_color = "#115e59"
-        badge_text = "CUỘN ĐẦU"
-        badge_color = "#5eead4"
+        ring_color, badge_text = GREEN, "Đang cuộn"
     elif hc_prog > 0.02:
-        ring_color = "#a78bfa"
-        track_color = "#4c1d95"
-        badge_text = hot_corner_label or "GÓC NÓNG"
-        badge_color = "#ddd6fe"
+        ring_color, badge_text = GREEN, hot_corner_label or "Góc màn hình"
     elif dragging:
-        ring_color = "#f97316"
-        track_color = "#c2410c"
-        badge_text = "KÉO THẢ"
-        badge_color = "#fdba74"
+        ring_color, badge_text = CORAL, "Đang giữ"
     elif flash > 0.01:
-        ring_color = "#22c55e"
-        track_color = "#166534"
-        badge_text = "CLICK"
-        badge_color = "#86efac"
+        ring_color = GREEN
     elif precision_mode:
-        ring_color = "#c084fc"
-        track_color = "#581c87"
-        badge_text = "NGẮM TINH"
-        badge_color = "#e9d5ff"
-    elif prog >= 0.65:
-        ring_color = "#f59e0b"
-        track_color = "#334155"
-        badge_text = "GÕ CHỮ" if dictation_mode else ("DRY" if dry_run else "")
-        badge_color = "#d8b4fe" if dictation_mode else "#fcd34d"
-    else:
-        ring_color = "#38bdf8"
-        track_color = "#334155"
-        badge_text = "GÕ CHỮ" if dictation_mode else ("DRY" if dry_run else "")
-        badge_color = "#d8b4fe" if dictation_mode else "#7dd3fc"
+        ring_color, badge_text = GREEN, "Ngắm chậm"
+    track_color = SUN_PALE
+    badge_color = WHITE
 
     show_track = (
         paused
@@ -385,7 +347,6 @@ class DwellOverlayWindow:
         self._last_pos: Optional[Tuple[int, int, int]] = None
         self._last_visual_key: Optional[Tuple[Any, ...]] = None
         self._last_badge_key: Optional[Tuple[Any, ...]] = None
-        self._badge_pending: bool = False
         self._last_topmost_refresh = 0.0
         self.hwnd: int = 0
         self.applied_exstyle: int = 0
@@ -426,49 +387,10 @@ class DwellOverlayWindow:
         self.canvas.pack()
 
         c = self._size // 2
-        r = init_spec.radius_px
-        w = max(2, int(cfg.ring_width_px))
-        self._track_id = self.canvas.create_oval(
-            c - r, c - r, c + r, c + r, outline="#334155", width=max(1, w - 1)
-        )
-        self._arc_id = self.canvas.create_arc(
-            c - r,
-            c - r,
-            c + r,
-            c + r,
-            start=90,
-            extent=0,
-            style="arc",
-            outline="#38bdf8",
-            width=w,
-        )
-        self._flash_id = self.canvas.create_oval(
-            c - r, c - r, c + r, c + r, outline="#22c55e", width=2, state="hidden"
-        )
-        self._cross_h = self.canvas.create_line(
-            c - 6, c, c + 6, c, fill="#38bdf8", width=1, state="hidden"
-        )
-        self._cross_v = self.canvas.create_line(
-            c, c - 6, c, c + 6, fill="#38bdf8", width=1, state="hidden"
-        )
-        # Pill nền tối phía sau chữ badge để khử viền răng cưa ClearType trên ColorKey
-        self._badge_bg_id = self.canvas.create_rectangle(
-            c - 20,
-            c + init_spec.badge_offset_y - 8,
-            c + 20,
-            c + init_spec.badge_offset_y + 8,
-            fill="#0f172a",
-            outline="#38bdf8",
-            width=1,
-            state="hidden",
-        )
-        self._badge_id = self.canvas.create_text(
-            c,
-            c + init_spec.badge_offset_y,
-            text="",
-            fill="#7dd3fc",
-            font=("Segoe UI", 8, "bold"),
-        )
+        self._pics: Dict[Tuple[Any, ...], tk.PhotoImage] = {}
+        self._ring_id = self.canvas.create_image(c, c, state="hidden")
+        self._badge_bg_id = self.canvas.create_image(c, c, state="hidden")
+        self._badge_id = self.canvas.create_text(c, c + init_spec.badge_offset_y, text="", fill=WHITE)
 
         self.win.update_idletasks()
         self._apply_native_styles()
@@ -647,70 +569,84 @@ class DwellOverlayWindow:
             spec.badge_color,
             spec.badge_offset_y,
         )
-        if visual_key == self._last_visual_key and not self._badge_pending:
+        if visual_key == self._last_visual_key:
             return spec
 
         c = spec.center
-        r = spec.radius_px
-
-        self.canvas.itemconfigure(
-            self._track_id,
-            state="normal" if spec.show_track else "hidden",
-            outline=spec.track_color,
-            width=max(1, spec.ring_width_px - 1),
-        )
-        self.canvas.coords(self._track_id, c - r, c - r, c + r, c + r)
-
-        if abs(spec.arc_extent_deg) > 0.5:
-            self.canvas.itemconfigure(
-                self._arc_id,
-                state="normal",
-                extent=spec.arc_extent_deg,
-                outline=spec.ring_color,
-                width=spec.ring_width_px,
-            )
-            self.canvas.coords(self._arc_id, c - r, c - r, c + r, c + r)
+        drawn = spec.show_track or abs(spec.arc_extent_deg) > 0.5 or spec.show_flash
+        if drawn:
+            self.canvas.coords(self._ring_id, c, c)
+            self.canvas.itemconfigure(self._ring_id, image=self._ring_picture(spec), state="normal")
         else:
-            self.canvas.itemconfigure(self._arc_id, state="hidden")
+            self.canvas.itemconfigure(self._ring_id, state="hidden")
 
-        if spec.show_flash:
-            fr = spec.flash_radius_px
-            self.canvas.coords(self._flash_id, c - fr, c - fr, c + fr, c + fr)
-            self.canvas.itemconfigure(self._flash_id, state="normal", outline="#22c55e")
-        else:
-            self.canvas.itemconfigure(self._flash_id, state="hidden")
-
-        cross_state = "normal" if spec.show_crosshair else "hidden"
-        ch = spec.crosshair_half_px
-        self.canvas.coords(self._cross_h, c - ch, c, c + ch, c)
-        self.canvas.coords(self._cross_v, c, c - ch, c, c + ch)
-        self.canvas.itemconfigure(self._cross_h, state=cross_state, fill=spec.ring_color)
-        self.canvas.itemconfigure(self._cross_v, state=cross_state, fill=spec.ring_color)
-
-        badge_key = (spec.badge_text, spec.badge_color, spec.ring_color, c, spec.badge_offset_y)
-        if badge_key != self._last_badge_key or self._badge_pending:
+        badge_key = (spec.badge_text, c, spec.badge_offset_y, self._dpi_scale)
+        if badge_key != self._last_badge_key:
+            self._last_badge_key = badge_key
             by = c + spec.badge_offset_y
-            self.canvas.coords(self._badge_id, c, by)
-            self.canvas.itemconfigure(self._badge_id, text=spec.badge_text, fill=spec.badge_color)
+            shown = "normal" if spec.badge_text else "hidden"
             if spec.badge_text:
-                bbox = self.canvas.bbox(self._badge_id)
-                if bbox is not None:
-                    self.canvas.coords(self._badge_bg_id, bbox[0] - 5, bbox[1] - 2, bbox[2] + 5, bbox[3] + 2)
-                    self.canvas.itemconfigure(self._badge_bg_id, state="normal", outline=spec.ring_color)
-                    self._last_badge_key = badge_key
-                    self._badge_pending = False
-                else:
-                    # Chưa đo được bbox -> đánh dấu pending để KHÔNG bị early-return bỏ qua frame sau
-                    self.canvas.itemconfigure(self._badge_bg_id, state="hidden")
-                    self._badge_pending = True
-            else:
-                self.canvas.itemconfigure(self._badge_bg_id, state="hidden")
-                self._last_badge_key = badge_key
-                self._badge_pending = False
+                image, words = self._badge_picture(spec.badge_text)
+                self.canvas.coords(self._badge_bg_id, c, by)
+                self.canvas.itemconfigure(self._badge_bg_id, image=image)
+                self.canvas.coords(self._badge_id, c, by)
+                self.canvas.itemconfigure(self._badge_id, text=spec.badge_text, font=words)
+            self.canvas.itemconfigure(self._badge_bg_id, state=shown)
+            self.canvas.itemconfigure(self._badge_id, state=shown)
 
-        if not self._badge_pending:
-            self._last_visual_key = visual_key
+        self._last_visual_key = visual_key
         return spec
+
+    def _ring_picture(self, spec: OverlayRenderSpec) -> tk.PhotoImage:
+        """Vòng quanh con trỏ: viền trắng, lòng vàng nhạt, phần đã giữ được tô màu."""
+        step = 48
+        done = int(round(abs(spec.arc_extent_deg) / 360.0 * step))
+        flash = spec.flash_radius_px if spec.show_flash else 0
+        key = (
+            spec.radius_px,
+            spec.ring_width_px,
+            spec.ring_color,
+            done,
+            flash,
+            spec.show_crosshair,
+            spec.show_track,
+        )
+        image = self._pics.get(key)
+        if image is None:
+            r, w = float(spec.radius_px), float(spec.ring_width_px)
+            half = int(max(r, flash) + w + 3)
+            board = Board(half * 2, half * 2, TRANSPARENT_KEY)
+            if flash:
+                board.ring(half, half, flash, w + 2, WHITE)
+                board.ring(half, half, flash, w, spec.ring_color)
+            else:
+                board.ring(half, half, r, w + 4, INK)
+                board.ring(half, half, r, w + 2, WHITE)
+                board.ring(half, half, r, w, spec.track_color if done or spec.ring_color == CORAL else spec.ring_color)
+                if done:
+                    board.ring(half, half, r, w, spec.ring_color, sweep=done / step)
+            if spec.show_crosshair:
+                board.circle(half, half, max(2.5, w * 0.7), INK)
+                board.circle(half, half, max(1.5, w * 0.7 - 1.2), WHITE)
+            if len(self._pics) > 400:
+                self._pics.clear()
+            image = board.photo(self.canvas)
+            self._pics[key] = image
+        return image
+
+    def _badge_picture(self, text: str) -> Tuple[tk.PhotoImage, Tuple[str, int, str]]:
+        px = max(12, int(round(14 * self._dpi_scale)))
+        words = (font(self.canvas, 14)[0], -px, "bold")
+        key = ("the", text, px)
+        image = self._pics.get(key)
+        if image is None:
+            width = tkfont.Font(root=self.canvas, font=words).measure(text) + int(px * 1.1)
+            height = int(px * 1.75)
+            board = Board(width, height, TRANSPARENT_KEY)
+            board.round_rect(0, 0, width, height, height * 0.32, INK)
+            image = board.photo(self.canvas)
+            self._pics[key] = image
+        return image, words
 
     def destroy(self) -> None:
         if not self._destroyed:

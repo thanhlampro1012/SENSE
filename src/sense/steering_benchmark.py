@@ -16,6 +16,8 @@ import time
 import tkinter as tk
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .look import CARD, GREEN, INK, LINE, PAPER, SUN, font
+
 
 @dataclass
 class SteeringTrial:
@@ -173,7 +175,7 @@ def generate_steering_markdown_report(
     output_md: Optional[Path] = None,
 ) -> str:
     lines = [
-        "# Báo cáo Thực nghiệm Steering Law (Accot & Zhai, CHI 1997) — SENSE",
+        "# Báo cáo đo Steering Law (Accot & Zhai, CHI 1997)",
         "",
         "| Cấu hình | N | MT TB (s) | ID TB (A/W) | Hồi quy `MT = a + b·(A/W)` | IP (s⁻¹) | R² | Tỷ lệ chạm biên | Lệch trục TB (px) |",
         "| :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: |",
@@ -230,21 +232,21 @@ class SteeringBenchmarkApp:
         self._offsets: List[float] = []
 
         self.root = tk.Tk()
-        self.root.title(f"SENSE — Steering Law Benchmark ({condition} / {participant})")
-        self.root.configure(bg="#0b1120")
+        self.root.title(f"Bài đo Steering Law: {condition}, {participant}")
+        self.root.configure(bg=PAPER)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.lbl = tk.Label(
             self.root,
-            text="Đưa con trỏ vào vạch XANH bên trái để bắt đầu đi qua đường hầm tới vạch ĐÍCH bên phải.",
-            fg="#f8fafc",
-            bg="#0b1120",
-            font=("Segoe UI", 10, "bold"),
+            text="Đưa con trỏ vào vạch xanh bên trái, rồi đi trong ống tới vạch vàng bên phải.",
+            fg=INK,
+            bg=PAPER,
+            font=font(self.root, 17, True),
             pady=8,
             wraplength=700,
         )
         self.lbl.pack()
-        self.canvas = tk.Canvas(self.root, width=760, height=340, bg="#0f172a", highlightthickness=0)
+        self.canvas = tk.Canvas(self.root, width=760, height=340, bg=CARD, highlightthickness=0)
         self.canvas.pack(padx=12, pady=(0, 12))
         self.canvas.bind("<Motion>", self._on_motion)
         self._draw_tunnel()
@@ -261,21 +263,27 @@ class SteeringBenchmarkApp:
             save_steering_csv(self.trials, self.output_csv)
             reg = compute_steering_regression(self.trials, condition=self.condition)
             self.lbl.configure(
-                text=f"Hoàn tất Steering Law! IP={reg.ip_per_sec:.3f}/s | R²={reg.r_squared:.3f} | Chạm biên={reg.out_of_bounds_rate*100:.1f}%",
-                fg="#4ade80",
+                text=f"Xong rồi. IP={reg.ip_per_sec:.3f}/s, R²={reg.r_squared:.3f}, ra ngoài ống {reg.out_of_bounds_rate*100:.1f}%.",
+                fg=GREEN,
             )
             return
-        x0, y0, x1, y1 = self._tunnel_rect()
+        if self.idx == 0:
+            self._draw_tube()
+            return
         length, width = self.tasks[self.idx]
         id_s = compute_steering_id(length, width)
         self.lbl.configure(
-            text=f"[{self.condition} | {self.participant}] Lượt {self.idx + 1}/{len(self.tasks)} (A={length:.0f}, W={width:.0f}, ID={id_s:.2f})",
-            fg="#f8fafc",
+            text=f"{self.condition}, {self.participant}. Lượt {self.idx + 1}/{len(self.tasks)} (A={length:.0f}, W={width:.0f}, ID={id_s:.2f})",
+            fg=INK,
         )
-        self.canvas.create_rectangle(x0, y0, x1, y1, fill="#1e293b", outline="#38bdf8", width=2)
-        self.canvas.create_line(x0, (y0 + y1) * 0.5, x1, (y0 + y1) * 0.5, fill="#475569", dash=(4, 4))
-        self.canvas.create_rectangle(x0 - 12, y0, x0, y1, fill="#22c55e", outline="")
-        self.canvas.create_rectangle(x1, y0, x1 + 12, y1, fill="#f59e0b", outline="")
+        self._draw_tube()
+
+    def _draw_tube(self) -> None:
+        x0, y0, x1, y1 = self._tunnel_rect()
+        self.canvas.create_rectangle(x0, y0, x1, y1, fill=PAPER, outline=INK, width=2)
+        self.canvas.create_line(x0, (y0 + y1) * 0.5, x1, (y0 + y1) * 0.5, fill=LINE, dash=(4, 4))
+        self.canvas.create_rectangle(x0 - 12, y0, x0, y1, fill=GREEN, outline="")
+        self.canvas.create_rectangle(x1, y0, x1 + 12, y1, fill=SUN, outline="")
 
     def _on_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         if self.idx >= len(self.tasks):

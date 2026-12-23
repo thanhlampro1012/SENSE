@@ -238,6 +238,9 @@ class AccessibilityConfig:
     magnetic_snap_strength: float = 0.45
     magnetic_snap_radius_px: float = 34.0
     simple_mode: bool = False
+    portrait: int = 0
+    preset: str = "balanced"
+    phrases: List[str] = field(default_factory=list)
     onboarding_completed: bool = False
     minimize_to_tray: bool = True
     autostart_windows: bool = False
@@ -256,15 +259,16 @@ def default_voice_commands() -> Dict[str, List[str]]:
         "scroll_up": ["cuộn lên", "cuon len", "lên", "scroll up"],
         "scroll_left": ["cuộn trái", "cuon trai", "scroll left"],
         "scroll_right": ["cuộn phải", "cuon phai", "scroll right"],
-        "precision_toggle": ["chậm lại", "cham lai", "ngắm tinh", "ngam tinh", "tinh chỉnh", "tinh chinh", "sniper mode"],
+        "precision_toggle": ["chậm lại", "cham lai", "ngắm chậm", "ngam cham", "ngắm tinh", "ngam tinh", "tinh chỉnh", "tinh chinh", "sniper mode"],
         "scroll_mode_toggle": ["chế độ cuộn", "che do cuon", "cuộn bằng đầu", "cuon bang dau", "dừng cuộn", "dung cuon", "scroll mode"],
-        "radial_menu": ["menu nhanh", "bảng lệnh", "bang lenh", "quick menu"],
+        "radial_menu": ["menu tròn", "menu tron", "menu nhanh", "bảng lệnh", "bang lenh", "quick menu"],
         "osk": ["bàn phím ảo", "ban phim ao", "on screen keyboard"],
         "virtual_keyboard": ["bàn phím cảm ứng", "ban phim cam ung", "bàn phím nội bộ", "virtual keyboard"],
         "zoom_lens_toggle": ["kính lúp", "kinh lup", "phóng to", "phong to", "zoom lens"],
         "mini_dock_toggle": ["thanh nổi", "thanh noi", "mini dock"],
         "monitor_warp": ["đổi màn hình", "doi man hinh", "chuyển màn hình", "chuyen man hinh", "next monitor"],
-        "recenter_pose": ["định tâm", "dinh tam", "về giữa", "ve giua", "recenter"],
+        "speak_board": ["nói hộ", "noi ho", "bảng câu nói", "bang cau noi"],
+        "recenter_pose": ["lấy giữa", "lay giua", "định tâm", "dinh tam", "về giữa", "ve giua", "recenter"],
         "pause": ["tạm dừng", "tam dung", "dừng lại", "dung lai", "pause", "stop"],
         "resume": ["tiếp tục", "tiep tuc", "bật lại", "bat lai", "resume"],
         "copy": ["sao chép", "sao chep", "copy"],
@@ -606,6 +610,10 @@ class SenseProfile:
             self.accessibility.magnetic_snap_radius_px, 10.0, 80.0, 34.0
         )
         self.accessibility.simple_mode = _parse_bool(self.accessibility.simple_mode, False)
+        self.accessibility.portrait = _clamp_int(self.accessibility.portrait, 0, 5, 0)
+        if self.accessibility.preset not in PROFILE_PRESETS:
+            self.accessibility.preset = "balanced"
+        self.accessibility.phrases = [p[:120] for p in _clean_str_list(self.accessibility.phrases, [])][:16]
         self.accessibility.onboarding_completed = _parse_bool(self.accessibility.onboarding_completed, False)
         self.accessibility.minimize_to_tray = _parse_bool(self.accessibility.minimize_to_tray, True)
         self.accessibility.autostart_windows = _parse_bool(self.accessibility.autostart_windows, False)
@@ -766,10 +774,10 @@ class SenseProfile:
 # ---------------------------------------------------------------------------
 
 PROFILE_PRESETS: Dict[str, Tuple[str, str]] = {
-    "balanced": ("Cân bằng (Mặc định)", "Cân bằng giữa tốc độ quay đầu, chống rung và độ chính xác Dwell."),
-    "tremor_assist": ("Chống run đầu/cổ", "Lọc rung sâu, mở rộng vùng Dwell + xả tiến độ chậm cho người run cơ."),
-    "limited_neck": ("Biên độ cổ hẹp", "Tăng độ nhạy góc quay đầu (±14°/±10°) cho người xoay cổ hạn chế."),
-    "dwell_only": ("Chỉ dùng Dwell (Không giọng nói)", "Tắt mic, bật Dwell nhạy & tối ưu cho người không nói được."),
+    "balanced": ("Vừa phải", "Hợp với hầu hết mọi người."),
+    "tremor_assist": ("Đầu hay rung", "Lọc rung nhiều hơn, vùng nhấp rộng hơn, giữ lâu hơn một chút."),
+    "limited_neck": ("Cổ xoay ít", "Chỉ cần nghiêng nhẹ là con trỏ đi hết màn hình."),
+    "dwell_only": ("Không dùng giọng nói", "Tắt micro. Nhấp bằng cách giữ yên, mở menu ở góc màn hình."),
 }
 
 
@@ -802,6 +810,7 @@ def apply_profile_preset(
     profile.dwell.hold_sec = 0.95
     profile.dwell.leaky_decay_rate = 2.2
     profile.voice.enabled = True
+    profile.accessibility.preset = key
 
     # Bước 2: áp dụng tinh chỉnh riêng của preset đích
     if key == "tremor_assist":

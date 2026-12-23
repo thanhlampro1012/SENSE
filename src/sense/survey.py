@@ -16,11 +16,13 @@ import statistics
 import tkinter as tk
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .look import CARD, INK, PAPER, SUN, SUN_PALE, Nut, font, ui_scale
+
 TLX_DIMENSIONS: Tuple[Tuple[str, str, str], ...] = (
     ("tlx_mental", "Tải trí óc (Mental Demand)", "Mức độ tập trung, suy nghĩ & ghi nhớ cần thiết?"),
     ("tlx_physical", "Tải thể chất (Physical Demand)", "Mức độ mỏi cổ, mắt hoặc cơ mặt khi thao tác?"),
     ("tlx_temporal", "Áp lực thời gian (Temporal Demand)", "Cảm giác vội vã hoặc căng thẳng nhịp độ?"),
-    ("tlx_performance", "Hiệu suất kém (Performance — thấp=tốt)", "0 = Rất hài lòng kết quả · 100 = Không hài lòng"),
+    ("tlx_performance", "Hiệu suất kém (Performance, thấp là tốt)", "0 là rất hài lòng, 100 là không hài lòng."),
     ("tlx_effort", "Nỗ lực bỏ ra (Effort)", "Bạn phải cố gắng bao nhiêu để đạt kết quả đó?"),
     ("tlx_frustration", "Căng thẳng / Bực bội (Frustration)", "Mức độ bực bội, khó chịu hoặc nản lòng?"),
 )
@@ -311,20 +313,21 @@ class SusTlxSurveyDialog:
         self.result: Optional[SurveyResponse] = None
 
         self.win = tk.Toplevel(master)
-        self.win.title(f"Khảo sát NASA-TLX & SUS — {condition} ({participant})")
-        self.win.configure(bg="#0b1120")
-        self.win.geometry("740x680")
+        self.win.title(f"Khảo sát NASA-TLX và SUS: {condition}, {participant}")
+        self.win.configure(bg=PAPER)
+        self._k = lambda units: int(round(units * ui_scale(self.win)))
+        self.win.geometry(f"{self._k(740)}x{self._k(680)}")
         self.win.attributes("-topmost", True)
 
-        outer = tk.Frame(self.win, bg="#0b1120")
+        outer = tk.Frame(self.win, bg=PAPER)
         outer.pack(fill="both", expand=True)
-        canvas = tk.Canvas(outer, bg="#0b1120", highlightthickness=0)
+        canvas = tk.Canvas(outer, bg=PAPER, highlightthickness=0)
         scroll = tk.Scrollbar(outer, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
 
-        body = tk.Frame(canvas, bg="#0b1120", padx=16, pady=12)
+        body = tk.Frame(canvas, bg=PAPER, padx=16, pady=12)
         win_id = canvas.create_window((0, 0), window=body, anchor="nw")
         body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
@@ -339,20 +342,20 @@ class SusTlxSurveyDialog:
 
         tk.Label(
             body,
-            text=f"Phần 1/2 — NASA-TLX (Tải công việc 0–100) [{condition} / {participant}]",
-            fg="#7dd3fc",
-            bg="#0b1120",
-            font=("Segoe UI", 11, "bold"),
+            text=f"Việc vừa làm nặng nhọc đến đâu? (NASA-TLX, 0 tới 100)",
+            fg=INK,
+            bg=PAPER,
+            font=font(self.win, 20, True),
         ).pack(anchor="w", pady=(0, 8))
 
         self._tlx_vars: Dict[str, tk.IntVar] = {}
         for key, title, desc in TLX_DIMENSIONS:
             var = tk.IntVar(value=50)
             self._tlx_vars[key] = var
-            card = tk.Frame(body, bg="#0f172a", padx=10, pady=6)
+            card = tk.Frame(body, bg=CARD, padx=10, pady=6)
             card.pack(fill="x", pady=3)
-            tk.Label(card, text=f"{title} — {desc}", fg="#f1f5f9", bg="#0f172a", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-            row = tk.Frame(card, bg="#0f172a")
+            tk.Label(card, text=f"{title}\n{desc}", justify="left", wraplength=self._k(660), fg=INK, bg=CARD, font=font(self.win, 16, True)).pack(anchor="w")
+            row = tk.Frame(card, bg=CARD)
             row.pack(fill="x", pady=(4, 0))
             for val in (0, 20, 40, 50, 60, 80, 100):
                 tk.Radiobutton(
@@ -362,29 +365,32 @@ class SusTlxSurveyDialog:
                     value=val,
                     indicatoron=False,
                     width=5,
-                    pady=4,
-                    bg="#1e293b",
-                    fg="#f8fafc",
-                    selectcolor="#0284c7",
-                    font=("Segoe UI", 9, "bold"),
+                    pady=self._k(7),
+                    bg=PAPER,
+                    fg=INK,
+                    activebackground=SUN_PALE,
+                    relief="flat",
+                    offrelief="flat",
+                    selectcolor=SUN,
+                    font=font(self.win, 16, True),
                 ).pack(side="left", padx=3)
 
         tk.Label(
             body,
-            text="Phần 2/2 — SUS (1 = Rất không đồng ý · 5 = Rất đồng ý)",
-            fg="#7dd3fc",
-            bg="#0b1120",
-            font=("Segoe UI", 11, "bold"),
+            text="Bạn đồng ý đến đâu? (SUS, 1 là rất không đồng ý, 5 là rất đồng ý)",
+            fg=INK,
+            bg=PAPER,
+            font=font(self.win, 20, True),
         ).pack(anchor="w", pady=(14, 8))
 
         self._sus_vars: List[tk.IntVar] = []
         for q_num, q_text in SUS_QUESTIONS:
             var = tk.IntVar(value=3)
             self._sus_vars.append(var)
-            card = tk.Frame(body, bg="#0f172a", padx=10, pady=6)
+            card = tk.Frame(body, bg=CARD, padx=10, pady=6)
             card.pack(fill="x", pady=3)
-            tk.Label(card, text=f"Câu {q_num}: {q_text}", fg="#f1f5f9", bg="#0f172a", font=("Segoe UI", 9)).pack(anchor="w")
-            row = tk.Frame(card, bg="#0f172a")
+            tk.Label(card, text=f"{q_num}. {q_text}", justify="left", wraplength=self._k(660), fg=INK, bg=CARD, font=font(self.win, 16)).pack(anchor="w")
+            row = tk.Frame(card, bg=CARD)
             row.pack(fill="x", pady=(4, 0))
             for val in (1, 2, 3, 4, 5):
                 tk.Radiobutton(
@@ -394,37 +400,20 @@ class SusTlxSurveyDialog:
                     value=val,
                     indicatoron=False,
                     width=6,
-                    pady=4,
-                    bg="#1e293b",
-                    fg="#f8fafc",
-                    selectcolor="#15803d",
-                    font=("Segoe UI", 9, "bold"),
+                    pady=self._k(7),
+                    bg=PAPER,
+                    fg=INK,
+                    activebackground=SUN_PALE,
+                    relief="flat",
+                    offrelief="flat",
+                    selectcolor=SUN,
+                    font=font(self.win, 16, True),
                 ).pack(side="left", padx=4)
 
-        btn_row = tk.Frame(body, bg="#0b1120", pady=12)
+        btn_row = tk.Frame(body, bg=PAPER, pady=12)
         btn_row.pack(fill="x")
-        tk.Button(
-            btn_row,
-            text="Lưu khảo sát NASA-TLX & SUS",
-            command=self._submit,
-            bg="#15803d",
-            fg="#ffffff",
-            font=("Segoe UI", 10, "bold"),
-            padx=16,
-            pady=8,
-            relief="flat",
-        ).pack(side="left", padx=(0, 8))
-        tk.Button(
-            btn_row,
-            text="Bỏ qua",
-            command=self.win.destroy,
-            bg="#334155",
-            fg="#f8fafc",
-            font=("Segoe UI", 10),
-            padx=14,
-            pady=8,
-            relief="flat",
-        ).pack(side="left")
+        Nut(btn_row, "Lưu", self._submit, 180, 54, "main", size=18).pack(side="left", padx=(0, self._k(8)))
+        Nut(btn_row, "Bỏ qua", self.win.destroy, 130, 54, "quiet", size=17).pack(side="left")
 
     def _submit(self) -> None:
         resp = SurveyResponse(
