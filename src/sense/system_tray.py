@@ -11,10 +11,14 @@ from ctypes import wintypes
 from pathlib import Path
 import sys
 import threading
-from typing import Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 IS_WINDOWS = sys.platform == "win32"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+SINGLE_INSTANCE_MUTEX_NAME = r"Local\SENSE_SingleInstance"
+SINGLE_INSTANCE_SHOW_MSG = "SENSE_SingleInstance_ShowWindow"
+_ERROR_ALREADY_EXISTS = 183
+_HWND_BROADCAST = 0xFFFF
 
 # Win32 constants
 _WM_NULL = 0x0000
@@ -55,12 +59,157 @@ _ID_TOGGLE_AUTOSTART = 1007
 _ID_EXIT = 1099
 
 
+def _configure_win32_apis(user32: Any, kernel32: Any, shell32: Any) -> None:
+    """Khai báo đầy đủ chữ ký 64-bit (HWND/HMENU/HICON/HANDLE) chống cắt 32-bit trên Windows x64."""
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+    user32.RegisterWindowMessageW.restype = wintypes.UINT
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.RegisterClassExW.argtypes = [ctypes.c_void_p]
+    user32.RegisterClassExW.restype = wintypes.ATOM
+    user32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
+    user32.UnregisterClassW.restype = wintypes.BOOL
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.LoadIconW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR]
+    user32.LoadIconW.restype = wintypes.HICON
+    user32.DestroyIcon.argtypes = [wintypes.HICON]
+    user32.DestroyIcon.restype = wintypes.BOOL
+    user32.CreatePopupMenu.argtypes = []
+    user32.CreatePopupMenu.restype = wintypes.HMENU
+    user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR]
+    user32.AppendMenuW.restype = wintypes.BOOL
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    user32.GetCursorPos.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.TrackPopupMenu.argtypes = [
+        wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, wintypes.HWND, ctypes.c_void_p,
+    ]
+    user32.TrackPopupMenu.restype = wintypes.BOOL
+    user32.DestroyMenu.argtypes = [wintypes.HMENU]
+    user32.DestroyMenu.restype = wintypes.BOOL
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+    user32.GetMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.TranslateMessage.restype = wintypes.BOOL
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+    user32.DispatchMessageW.restype = ctypes.c_ssize_t
+    user32.PostQuitMessage.argtypes = [ctypes.c_int]
+    user32.PostQuitMessage.restype = None
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.c_void_p]
+    shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+
+
 def format_tray_tooltip(text: str, max_len: int = 127) -> str:
     """Cắt gọn chuỗi tooltip cho Win32 ``NOTIFYICONDATAW.szTip`` (tối đa 127 ký tự)."""
-    cleaned = " ".join(str(text or "SENSE v5.0").replace("\r", " ").replace("\n", " ").split())
+    cleaned = " ".join(str(text or "SENSE v5.1").replace("\r", " ").replace("\n", " ").split())
     if len(cleaned) <= max_len:
         return cleaned
     return cleaned[: max(1, max_len - 1)] + "…"
+
+
+class SingleInstanceGuard:
+    """Khóa đơn tiến trình Windows (``Local\\SENSE_SingleInstance``) chống xung đột webcam & phím tắt F8/F9.
+
+    Hỗ trợ đánh thức/hiện cửa sổ phiên SENSE đang chạy ẩn trên khay hệ thống khi người dùng mở lại ứng dụng.
+    """
+
+    def __init__(
+        self,
+        mutex_name: str = SINGLE_INSTANCE_MUTEX_NAME,
+        *,
+        show_msg_name: str = SINGLE_INSTANCE_SHOW_MSG,
+    ) -> None:
+        self.mutex_name = str(mutex_name or SINGLE_INSTANCE_MUTEX_NAME)
+        self.show_msg_name = str(show_msg_name or SINGLE_INSTANCE_SHOW_MSG)
+        self._handle: Optional[int] = None
+        self._already_running: bool = False
+        self._kernel32 = None
+
+    @property
+    def already_running(self) -> bool:
+        return self._already_running
+
+    @property
+    def acquired(self) -> bool:
+        return (self._handle is not None) and (not self._already_running)
+
+    def acquire(self) -> bool:
+        """Trả ``True`` nếu đây là phiên duy nhất; trả ``False`` nếu đã có phiên SENSE khác đang chạy."""
+        if not IS_WINDOWS:
+            self._already_running = False
+            return True
+        if self._handle is not None:
+            return not self._already_running
+        try:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+            k32.CreateMutexW.restype = wintypes.HANDLE
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+
+            handle = k32.CreateMutexW(None, False, self.mutex_name)
+            last_err = ctypes.get_last_error()
+            self._kernel32 = k32
+            if not handle:
+                self._already_running = False
+                return True
+            if last_err == _ERROR_ALREADY_EXISTS:
+                k32.CloseHandle(handle)
+                self._handle = None
+                self._already_running = True
+                return False
+            self._handle = int(handle)
+            self._already_running = False
+            return True
+        except Exception:
+            self._already_running = False
+            return True
+
+    def notify_existing_instance(self) -> bool:
+        """Gửi thông điệp Win32 đánh thức phiên SENSE đang chạy (kể cả khi đang ẩn trong System Tray)."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            user32 = ctypes.windll.user32
+            user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+            user32.RegisterWindowMessageW.restype = wintypes.UINT
+            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            user32.PostMessageW.restype = wintypes.BOOL
+            msg_id = int(user32.RegisterWindowMessageW(self.show_msg_name))
+            if msg_id:
+                user32.PostMessageW(wintypes.HWND(_HWND_BROADCAST), msg_id, 0, 0)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def release(self) -> None:
+        handle = self._handle
+        self._handle = None
+        if handle and IS_WINDOWS:
+            try:
+                k32 = self._kernel32 or ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.CloseHandle(wintypes.HANDLE(handle))
+            except Exception:
+                pass
+
+    def __enter__(self) -> "SingleInstanceGuard":
+        self.acquire()
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.release()
 
 
 def build_autostart_command(
@@ -198,6 +347,7 @@ class WindowsSystemTray:
         tooltip: str = "SENSE v5.1",
         icon_path: Optional[Path] = None,
         on_toggle_window: Optional[Callable[[], None]] = None,
+        on_show_window: Optional[Callable[[], None]] = None,
         on_toggle_pause: Optional[Callable[[], None]] = None,
         on_toggle_mini_dock: Optional[Callable[[], None]] = None,
         on_open_wizard: Optional[Callable[[], None]] = None,
@@ -216,6 +366,7 @@ class WindowsSystemTray:
             self._icon_path = Path(icon_path)
         self._owns_hicon = False
         self._on_toggle_window = on_toggle_window
+        self._on_show_window = on_show_window
         self._on_toggle_pause = on_toggle_pause
         self._on_toggle_mini_dock = on_toggle_mini_dock
         self._on_open_wizard = on_open_wizard
@@ -234,6 +385,8 @@ class WindowsSystemTray:
         self._class_name = f"SENSE_TRAY_{id(self)}"
         self._nid_lock = threading.Lock()
         self._started_ok = False
+        self._taskbar_created_msg: int = 0
+        self._show_window_msg: int = 0
 
     @property
     def is_running(self) -> bool:
@@ -352,26 +505,63 @@ class WindowsSystemTray:
         elif cmd == _ID_EXIT:
             self._safe_call(self._on_exit)
 
+    def _readd_tray_icon(self) -> bool:
+        """Đăng ký lại biểu tượng khay hệ thống khi ``explorer.exe`` khởi động lại (``TaskbarCreated``)."""
+        if not IS_WINDOWS:
+            return False
+        with self._nid_lock:
+            if not self._hwnd:
+                return False
+            try:
+                nid = self._make_nid(self._hwnd, _NIF_MESSAGE | _NIF_ICON | _NIF_TIP)
+                return bool(ctypes.windll.shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(nid)))
+            except Exception:
+                return False
+
+    def _handle_window_message(self, hwnd: int, msg: int, wparam: int, lparam: int) -> Optional[int]:
+        """Xử lý sự kiện cửa sổ ẩn của tray (tách riêng để dễ unit-test ``TaskbarCreated`` & đánh thức cửa sổ)."""
+        del wparam
+        if msg == _WM_TRAYICON:
+            ev = int(lparam) & 0xFFFF
+            if ev == _WM_LBUTTONDBLCLK:
+                self._safe_call(self._on_toggle_window)
+                return 0
+            if ev == _WM_RBUTTONUP:
+                self._show_context_menu(hwnd)
+                return 0
+            return 0
+        if self._taskbar_created_msg and msg == self._taskbar_created_msg:
+            self._readd_tray_icon()
+            return 0
+        if self._show_window_msg and msg == self._show_window_msg:
+            self._safe_call(self._on_show_window or self._on_toggle_window)
+            return 0
+        if msg == _WM_DESTROY:
+            if IS_WINDOWS:
+                ctypes.windll.user32.PostQuitMessage(0)
+            return 0
+        return None
+
     def _run_loop(self) -> None:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
         shell32 = ctypes.windll.shell32
 
-        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        user32.DefWindowProcW.restype = ctypes.c_ssize_t
+        _configure_win32_apis(user32, kernel32, shell32)
+
+        try:
+            self._taskbar_created_msg = int(user32.RegisterWindowMessageW("TaskbarCreated"))
+        except Exception:
+            self._taskbar_created_msg = 0
+        try:
+            self._show_window_msg = int(user32.RegisterWindowMessageW(SINGLE_INSTANCE_SHOW_MSG))
+        except Exception:
+            self._show_window_msg = 0
 
         def wndproc(hwnd, msg, wparam, lparam):
-            if msg == _WM_TRAYICON:
-                ev = int(lparam) & 0xFFFF
-                if ev == _WM_LBUTTONDBLCLK:
-                    self._safe_call(self._on_toggle_window)
-                    return 0
-                if ev == _WM_RBUTTONUP:
-                    self._show_context_menu(hwnd)
-                    return 0
-            elif msg == _WM_DESTROY:
-                user32.PostQuitMessage(0)
-                return 0
+            handled = self._handle_window_message(hwnd, int(msg), int(wparam), int(lparam))
+            if handled is not None:
+                return handled
             return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
         self._wndproc_ref = _WNDPROC(wndproc)

@@ -505,15 +505,17 @@ class WebcamFaceTracker(BaseVisionTracker):
         self._last_capture_ts = None
         self._fps_ema = 0.0
         self._consecutive_no_frames = 0
+        self._consecutive_mp_errors = 0
         self._reconnect_backoff = 0.5
         self._latest = FaceTelemetry(
             time.perf_counter(), 0.5, 0.5, 0.3, 0.3, 0.1, False, "webcam-starting", tracking_quality="starting"
         )
 
         if self.threaded:
-            self._stop_event.clear()
+            session_stop = threading.Event()
+            self._stop_event = session_stop
             self._thread = threading.Thread(
-                target=self._capture_loop, daemon=True, name="sense-webcam"
+                target=self._capture_loop, args=(session_stop,), daemon=True, name="sense-webcam"
             )
             self._thread.start()
 
@@ -546,8 +548,24 @@ class WebcamFaceTracker(BaseVisionTracker):
 
         return None
 
-    def _attempt_reconnect(self) -> bool:
-        if not self.auto_reconnect or self._cv2 is None or self._stop_event.is_set():
+    def _close_mediapipe_detector(self) -> None:
+        if self._face_mesh is not None:
+            try:
+                self._face_mesh.close()
+            except Exception:
+                pass
+            self._face_mesh = None
+        if self._landmarker is not None:
+            try:
+                self._landmarker.close()
+            except Exception:
+                pass
+            self._landmarker = None
+        self._last_tasks_ts_ms = 0
+
+    def _attempt_reconnect(self, *, reinit_detector: bool = False, stop_event: Optional[threading.Event] = None) -> bool:
+        ev = stop_event if stop_event is not None else self._stop_event
+        if not self.auto_reconnect or self._cv2 is None or ev.is_set():
             return False
         if self._cap is not None:
             try:
@@ -555,15 +573,27 @@ class WebcamFaceTracker(BaseVisionTracker):
             except Exception:
                 pass
             self._cap = None
+        if reinit_detector or (self._face_mesh is None and self._landmarker is None):
+            self._close_mediapipe_detector()
         wait = self._reconnect_backoff
         self._reconnect_backoff = min(4.0, self._reconnect_backoff * 1.6)
-        self._stop_event.wait(timeout=wait)
-        if self._stop_event.is_set():
+        ev.wait(timeout=wait)
+        if ev.is_set():
             return False
         new_cap = self._open_camera(self._cv2)
         if new_cap is not None:
+            if (reinit_detector or (self._face_mesh is None and self._landmarker is None)) and self._mp is not None:
+                try:
+                    self._init_mediapipe_detector(self._mp)
+                except Exception:
+                    try:
+                        new_cap.release()
+                    except Exception:
+                        pass
+                    return False
             self._cap = new_cap
             self._consecutive_no_frames = 0
+            self._consecutive_mp_errors = 0
             self._reconnect_backoff = 0.5
             self._pose_estimator.reset()
             return True
@@ -571,6 +601,7 @@ class WebcamFaceTracker(BaseVisionTracker):
 
     def _capture_once(self) -> FaceTelemetry:
         if self._cap is None or self._cv2 is None or (self._face_mesh is None and self._landmarker is None):
+            self._consecutive_no_frames += 1
             return FaceTelemetry(
                 time.perf_counter(), 0.5, 0.5, 0.3, 0.3, 0.1, False, "webcam-offline", tracking_quality="offline"
             )
@@ -619,18 +650,7 @@ class WebcamFaceTracker(BaseVisionTracker):
 
     def _release_native_resources(self) -> None:
         self._pose_estimator.reset()
-        if self._face_mesh is not None:
-            try:
-                self._face_mesh.close()
-            except Exception:
-                pass
-            self._face_mesh = None
-        if self._landmarker is not None:
-            try:
-                self._landmarker.close()
-            except Exception:
-                pass
-            self._landmarker = None
+        self._close_mediapipe_detector()
         if self._cap is not None:
             try:
                 self._cap.release()
@@ -638,44 +658,54 @@ class WebcamFaceTracker(BaseVisionTracker):
                 pass
             self._cap = None
 
-    def _capture_loop(self) -> None:
+    def _capture_loop(self, stop_event: Optional[threading.Event] = None) -> None:
+        ev = stop_event if stop_event is not None else self._stop_event
         min_period = 1.0 / self.target_fps
         try:
-            while not self._stop_event.is_set():
+            while not ev.is_set():
                 t_start = time.perf_counter()
+                had_mp_err = False
                 try:
                     tel = self._capture_once()
+                    if tel.face_detected or tel.source == "webcam-no-face":
+                        self._consecutive_mp_errors = 0
                 except Exception as exc:
+                    had_mp_err = True
+                    self._consecutive_mp_errors = getattr(self, "_consecutive_mp_errors", 0) + 1
                     tel = FaceTelemetry(
                         time.perf_counter(), 0.5, 0.5, 0.3, 0.3, 0.1, False, f"webcam-err:{exc}", tracking_quality="error"
                     )
                     self._consecutive_no_frames += 1
-                    self._stop_event.wait(timeout=0.05)
+                    ev.wait(timeout=0.05)
 
                 with self._lock:
                     self._latest = tel
 
+                reinit_needed = had_mp_err or tel.source.startswith("webcam-err:") or tel.source == "webcam-offline"
                 needs_reconnect = (
-                    tel.source in ("webcam-no-frame", "webcam-offline")
-                    or tel.source.startswith("webcam-err:")
+                    (had_mp_err and getattr(self, "_consecutive_mp_errors", 0) >= 5)
+                    or (tel.source == "webcam-offline" and self.auto_reconnect and self._cv2 is not None)
+                    or (tel.source == "webcam-no-frame" and self._consecutive_no_frames >= 15)
                 )
-                if needs_reconnect and self._consecutive_no_frames >= 15:
+                if needs_reconnect:
                     with self._lock:
                         self._latest = FaceTelemetry(
                             time.perf_counter(), 0.5, 0.5, 0.3, 0.3, 0.1, False, "webcam-reconnecting", tracking_quality="reconnecting", quality_score=0
                         )
-                    self._attempt_reconnect()
+                    reconnected = self._attempt_reconnect(reinit_detector=reinit_needed, stop_event=ev)
+                    if not reconnected:
+                        self._consecutive_no_frames = max(self._consecutive_no_frames, 15)
                     continue
 
                 if not tel.face_detected and tel.source == "webcam-no-frame":
-                    self._stop_event.wait(timeout=0.025)
+                    ev.wait(timeout=0.025)
                     continue
 
                 # Điều tiết FPS để không đốt 100% CPU trên webcam 60/120 FPS
                 spent = time.perf_counter() - t_start
                 sleep_sec = min_period - spent
                 if sleep_sec > 0.002:
-                    self._stop_event.wait(timeout=sleep_sec)
+                    ev.wait(timeout=sleep_sec)
         finally:
             self._release_native_resources()
 
@@ -690,11 +720,16 @@ class WebcamFaceTracker(BaseVisionTracker):
     def close(self) -> None:
         self._stop_event.set()
         th = self._thread
-        if th is not None and th.is_alive():
+        if th is not None and th.is_alive() and threading.current_thread() is not th:
             th.join(timeout=1.5)
         if th is None or not th.is_alive():
             self._thread = None
             self._release_native_resources()
+        with self._lock:
+            self._latest = None
+        self._last_capture_ts = None
+        self._consecutive_no_frames = 0
+        self._consecutive_mp_errors = 0
 
 
 def create_tracker(

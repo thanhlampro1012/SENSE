@@ -1314,6 +1314,48 @@ class VoiceCommandRouter:
                     )
         return None
 
+    def _match_multimodal_target_intent(self, effective_raw: str, raw: str) -> Optional[VoiceIntent]:
+        """Nhận diện khẩu lệnh đa phương thức gắn với mục tiêu MSAA ('Bấm cái này', 'Nhấp đúp cái này', 'Gõ vào đây [...]').
+
+        Chạy trước `_extract_dictation_prefix` để câu 'gõ vào đây' không bị nuốt thành tiền tố gõ chữ thường.
+        """
+        spoken_ascii = _normalize_for_matching(effective_raw)
+        if not spoken_ascii:
+            return None
+        spoken_keep = _normalize_keep_accents(effective_raw)
+        spoken_has_accents = _has_diacritics(effective_raw)
+
+        # Ưu tiên cụm dài nhất trong nhóm target_focus_dictate (hỗ trợ cả 'gõ vào đây <nội dung>')
+        focus_entries = sorted(
+            self._entries_by_action.get("target_focus_dictate", []),
+            key=lambda e: len(e.ascii_norm),
+            reverse=True,
+        )
+        raw_words = effective_raw.strip().split()
+        for entry in focus_entries:
+            if spoken_ascii == entry.ascii_norm:
+                if entry.has_accents and spoken_has_accents and spoken_keep != entry.keep_accents:
+                    continue
+                return VoiceIntent(kind="command", action="target_focus_dictate", text="", raw_text=raw)
+            if spoken_ascii.startswith(entry.ascii_norm + " ") and len(raw_words) > entry.word_count:
+                head_raw = " ".join(raw_words[: entry.word_count])
+                if _normalize_for_matching(head_raw) == entry.ascii_norm:
+                    if entry.has_accents and _has_diacritics(head_raw):
+                        if _normalize_keep_accents(head_raw) != entry.keep_accents:
+                            continue
+                    tail = " ".join(raw_words[entry.word_count :]).strip()
+                    if tail.startswith((":", ",")):
+                        tail = tail[1:].strip()
+                    return VoiceIntent(kind="command", action="target_focus_dictate", text=tail, raw_text=raw)
+
+        for action in ("target_double_click", "target_click"):
+            for entry in self._entries_by_action.get(action, []):
+                if spoken_ascii == entry.ascii_norm:
+                    if entry.has_accents and spoken_has_accents and spoken_keep != entry.keep_accents:
+                        continue
+                    return VoiceIntent(kind="command", action=action, text=effective_raw, raw_text=raw)
+        return None
+
     def route(self, spoken_text: str, dictation_mode: bool = False) -> VoiceIntent:
         raw = unicodedata.normalize("NFC", spoken_text.strip())
         if not raw:
@@ -1358,6 +1400,10 @@ class VoiceCommandRouter:
                     if entry.has_accents and spoken_has_accents and spoken_keep != entry.keep_accents:
                         continue
                     return VoiceIntent(kind="mode_change", action=mode_act, text=effective_raw, raw_text=raw)
+
+        mm_intent = self._match_multimodal_target_intent(effective_raw, raw)
+        if mm_intent is not None:
+            return mm_intent
 
         if self.cfg.dictation_enabled:
             macro_val = self.match_macro(effective_raw)
@@ -2153,7 +2199,7 @@ class GoogleSpeechBackend(BaseSpeechBackend):
         from .device_manager import resolve_input_device_index
 
         recognizer = sr.Recognizer()
-        recognizer.operation_timeout = 5.0
+        recognizer.operation_timeout = 3.0
         if on_status:
             on_status(f"Online Google STT ({self.cfg.language})")
         consecutive_errors = 0
@@ -2167,6 +2213,8 @@ class GoogleSpeechBackend(BaseSpeechBackend):
                 )
             except Exception:
                 sr_dev_idx = None
+        if stop_event.is_set():
+            return
         try:
             mic_ctx = sr.Microphone(device_index=sr_dev_idx) if sr_dev_idx is not None else sr.Microphone()
             source = mic_ctx.__enter__()
@@ -2176,10 +2224,14 @@ class GoogleSpeechBackend(BaseSpeechBackend):
             mic_ctx = sr.Microphone()
             source = mic_ctx.__enter__()
         try:
-            recognizer.adjust_for_ambient_noise(source, duration=0.5)
+            if not stop_event.is_set():
+                try:
+                    recognizer.adjust_for_ambient_noise(source, duration=0.3)
+                except Exception:
+                    pass
             while not stop_event.is_set():
                 try:
-                    audio = recognizer.listen(source, timeout=1.5, phrase_time_limit=4.0)
+                    audio = recognizer.listen(source, timeout=0.6, phrase_time_limit=3.5)
                     if stop_event.is_set():
                         break
                     text = recognizer.recognize_google(audio, language=self.cfg.language)
@@ -2194,11 +2246,14 @@ class GoogleSpeechBackend(BaseSpeechBackend):
                     consecutive_errors += 1
                     if on_status and not stop_event.is_set():
                         on_status(f"Google STT gián đoạn: {exc}")
-                    if consecutive_errors >= 5:
+                    if consecutive_errors >= 5 or stop_event.is_set():
                         break
-                    stop_event.wait(0.5)
+                    stop_event.wait(0.25)
         finally:
-            mic_ctx.__exit__(None, None, None)
+            try:
+                mic_ctx.__exit__(None, None, None)
+            except Exception:
+                pass
 
 
 class VoiceListener:
@@ -2292,11 +2347,18 @@ class VoiceListener:
                     "Thiếu faster-whisper hoặc sounddevice/pyaudio (dùng ô nhập HUD)",
                 )
 
-        if req in ("auto", "google"):
+        allow_online = bool(getattr(self.cfg, "allow_online_fallback", False))
+        if req == "google" or (req == "auto" and allow_online):
             if _has_module("speech_recognition") and _has_module("pyaudio"):
                 return GoogleSpeechBackend(self.cfg), f"Online Google STT ({self.cfg.language})"
             if req == "google":
                 return None, "Thiếu SpeechRecognition hoặc PyAudio (dùng ô nhập HUD)"
+
+        if req == "auto" and not allow_online:
+            return (
+                None,
+                "Chế độ nhập tay HUD (bảo vệ riêng tư: không tự gửi giọng nói lên Google; tải model Vosk/Whisper offline hoặc bật allow_online_fallback)",
+            )
 
         return (
             None,
@@ -2454,6 +2516,21 @@ class VoiceListener:
                 if res is not None:
                     n_bs, repl_tail = res
                     self.on_action("replace_last_chars", f"{n_bs}:{repl_tail}")
+                return intent
+
+            if intent.action == "target_focus_dictate":
+                payload_text = intent.text
+                if payload_text:
+                    with self._state_lock:
+                        prev_cap = self.post_processor.auto_capitalize
+                        self.post_processor.auto_capitalize = False
+                        try:
+                            payload_text = self.post_processor.format_chunk(
+                                payload_text, apply_auto_space=False, is_macro=False
+                            )
+                        finally:
+                            self.post_processor.auto_capitalize = prev_cap
+                self.on_action("target_focus_dictate", payload_text)
                 return intent
 
             with self._state_lock:

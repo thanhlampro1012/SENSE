@@ -7,6 +7,7 @@
 
 [Setup]
 AppId={{8F5E3B6E-4A2C-4E19-B3D8-2E7B1C4F9A50}
+AppMutex=Local\SENSE_SingleInstance
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}

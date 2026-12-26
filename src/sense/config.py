@@ -307,6 +307,9 @@ def default_voice_commands() -> Dict[str, List[str]]:
         "media_next": ["bài kế tiếp", "bai ke tiep", "next track"],
         "media_prev": ["bài trước", "bai truoc", "previous track"],
         "switch_scan_toggle": ["quét công tắc", "quet cong tac", "switch scan"],
+        "target_click": ["bấm cái này", "bam cai nay", "chọn cái này", "chon cai nay", "click this"],
+        "target_double_click": ["nhấp đúp cái này", "nhap dup cai nay", "mở cái này", "mo cai nay", "double click this"],
+        "target_focus_dictate": ["gõ vào đây", "go vao day", "nhập vào đây", "nhap vao day", "type here"],
     }
 
 
@@ -322,6 +325,7 @@ class VoiceConfig:
     enabled: bool = True
     language: str = "vi-VN"
     engine: str = "auto"
+    allow_online_fallback: bool = False
     vosk_model_path: str = ""
     whisper_model: str = "small"
     whisper_device: str = "cpu"
@@ -558,8 +562,16 @@ class SenseProfile:
                 if not ks:
                     continue
                 entry: Dict[str, Any] = {}
+                if "sensitivity_scale" in app_cfg:
+                    entry["sensitivity_scale"] = _clamp_float(app_cfg["sensitivity_scale"], 0.5, 1.8, 1.0)
                 if "dwell_hold_sec" in app_cfg:
                     entry["dwell_hold_sec"] = _clamp_float(app_cfg["dwell_hold_sec"], 0.2, 5.0, 0.95)
+                if "dwell_enabled" in app_cfg:
+                    entry["dwell_enabled"] = _parse_bool(app_cfg["dwell_enabled"], True)
+                if "blink_mode" in app_cfg and app_cfg["blink_mode"]:
+                    bm = str(app_cfg["blink_mode"]).strip().lower()
+                    if bm in ("normal", "relaxed", "precise", "off"):
+                        entry["blink_mode"] = bm
                 if "sniper_speed_scale" in app_cfg:
                     entry["sniper_speed_scale"] = _clamp_float(app_cfg["sniper_speed_scale"], 0.1, 0.8, 0.30)
                 if "radial_page" in app_cfg and app_cfg["radial_page"]:
@@ -616,6 +628,7 @@ class SenseProfile:
         self.voice.language = lang_str if lang_str and lang_str.lower() != "none" else "vi-VN"
         if self.voice.engine not in ("auto", "vosk", "faster_whisper", "google", "manual"):
             self.voice.engine = "auto"
+        self.voice.allow_online_fallback = _parse_bool(self.voice.allow_online_fallback, False)
         self.voice.vosk_model_path = "" if self.voice.vosk_model_path is None else str(self.voice.vosk_model_path).strip()
         self.voice.whisper_model = str(self.voice.whisper_model or "small").strip() or "small"
         if self.voice.whisper_device not in ("cpu", "cuda", "auto"):

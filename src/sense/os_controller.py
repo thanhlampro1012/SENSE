@@ -463,6 +463,10 @@ _APP_CATEGORY_MAP: Dict[str, str] = {
     "notepad.exe": "editor",
     "notepad++.exe": "editor",
     "code.exe": "editor",
+    "cursor.exe": "editor",
+    "pycharm64.exe": "editor",
+    "devenv.exe": "editor",
+    "windowsterminal.exe": "editor",
     "obsidian.exe": "editor",
     "wordpad.exe": "editor",
     "excel.exe": "spreadsheet",
@@ -475,11 +479,30 @@ _APP_CATEGORY_MAP: Dict[str, str] = {
 
 
 def classify_process_category(process_name: str) -> str:
-    """Phân loại ứng dụng Windows đang focus thành nhóm ngữ cảnh (browser/editor/spreadsheet/media/general)."""
+    """Phân loại ứng dụng Windows đang focus thành nhóm ngữ cảnh (browser/editor/ide/spreadsheet/media/general)."""
     clean = (process_name or "").strip().lower()
     if "\\" in clean or "/" in clean:
         clean = clean.replace("\\", "/").rsplit("/", 1)[-1]
     return _APP_CATEGORY_MAP.get(clean, "general")
+
+
+def get_foreground_window_title() -> str:
+    """Lấy tiêu đề cửa sổ Windows đang focus (an toàn, trả rỗng nếu lỗi hoặc ngoài Windows)."""
+    if not IS_WINDOWS:
+        return ""
+    apis = _get_win32_apis()
+    user32 = apis.get("user32")
+    if user32 is None:
+        return ""
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        buf = ctypes.create_unicode_buffer(256)
+        n = int(user32.GetWindowTextW(hwnd, buf, 256))
+        return buf.value[:n].strip() if n > 0 else ""
+    except Exception:
+        return ""
 
 
 def get_foreground_app_info() -> Tuple[str, str]:

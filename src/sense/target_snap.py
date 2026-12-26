@@ -2,8 +2,10 @@
 
 Hỗ trợ người dùng điều khiển bằng đầu giảm mỏi cổ và tránh bấm trượt nút nhỏ, tab, ô nhập liệu:
 - Đọc trực tiếp bounding box của control tương tác dưới con trỏ bằng ``oleacc.AccessibleObjectFromPoint``.
+- Toàn bộ lời gọi COM chạy trên luồng COM STA chuyên biệt với bảo vệ timeout/stale (~150ms) để ứng dụng
+  treo không bao giờ làm đơ HUD Tkinter hoặc phím dừng khẩn cấp F8, và gọi ``CoUninitialize()`` khi đóng.
+- Đọc đúng ``VT_I4`` 32-bit có dấu trên Windows x64 (tránh rác 32 bit cao trong ``VARIANT.val1``).
 - Không cần cài thêm gói ngoài (0 dependency mới).
-- Tự bỏ qua cửa sổ thuộc chính tiến trình SENSE (``os.getpid()``) và khi con trỏ đang lướt nhanh.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ import math
 import os
 import sys
 import threading
-from typing import Optional, Tuple
+import time
+from typing import Any, Optional, Tuple
 
 IS_WINDOWS = sys.platform == "win32"
 _IS_64BIT = ctypes.sizeof(ctypes.c_void_p) == 8
@@ -40,6 +43,23 @@ INTERACTIVE_MSAA_ROLES = frozenset(
     }
 )
 
+MSAA_ROLE_LABELS = {
+    12: "Mục menu",
+    30: "Liên kết",
+    34: "Mục danh sách",
+    36: "Mục cây",
+    37: "Thẻ (Tab)",
+    42: "Ô nhập chữ",
+    43: "Nút bấm",
+    44: "Hộp kiểm",
+    45: "Nút chọn",
+    46: "Hộp thả xuống",
+    52: "Nút thả xuống",
+    57: "Nút menu",
+    58: "Lưới nút",
+    62: "Nút tách",
+}
+
 _VT_I4 = 3
 _COINIT_APARTMENTTHREADED = 2
 _VTABLE_RELEASE = 2
@@ -49,6 +69,29 @@ _MIN_TARGET_W = 8
 _MAX_TARGET_W = 360
 _MIN_TARGET_H = 8
 _MAX_TARGET_H = 140
+_DEFAULT_MSAA_TIMEOUT_SEC = 0.15
+
+
+def extract_variant_i4(var_obj: Any) -> int:
+    """Đọc chính xác giá trị ``VT_I4`` 32-bit có dấu từ ``VARIANT.val1`` (an toàn trên Windows x64).
+
+    Trên x64, ``VARIANT.val1`` rộng 64-bit nhưng COM ``get_accRole`` khi trả ``VT_I4`` chỉ ghi 32 bit thấp
+    (``lVal``), để lại rác ở 32 bit cao. Ép qua ``ctypes.c_int32`` đảm bảo loại bỏ hoàn toàn rác bit cao.
+    """
+    raw_val = int(getattr(var_obj, "val1", 0))
+    return int(ctypes.c_int32(raw_val & 0xFFFFFFFF).value)
+
+
+def describe_snap_target(target: Optional["SnapTarget"]) -> str:
+    """Trả nhãn tiếng Việt ngắn gọn cho mục tiêu MSAA đang hút."""
+    if target is None:
+        return ""
+    role_lbl = MSAA_ROLE_LABELS.get(int(target.role), f"Control #{target.role}")
+    clean_name = str(target.name or "").strip()
+    if clean_name:
+        short = clean_name if len(clean_name) <= 28 else f"{clean_name[:27]}…"
+        return f"{role_lbl} '{short}'"
+    return role_lbl
 
 
 @dataclass(frozen=True)
@@ -78,6 +121,10 @@ class SnapTarget:
     def center_y(self) -> float:
         return self.top + self.height * 0.5
 
+    @property
+    def is_text_input(self) -> bool:
+        return int(self.role) in (42, 46)
+
     def contains(self, x: float, y: float) -> bool:
         return self.left <= x <= self.right and self.top <= y <= self.bottom
 
@@ -91,6 +138,196 @@ class TargetProvider:
 
     def close(self) -> None:
         return None
+
+
+class AsyncTargetProvider(TargetProvider):
+    """Bọc bất kỳ ``TargetProvider`` nào để chạy trên luồng nền chuyên biệt, chống treo UI & lọc kết quả cũ.
+
+    - ``poll_target(x, y)`` hoàn toàn không chặn (0ms) trên luồng Tkinter UI: nếu luồng nền đang bận
+      vì ứng dụng đích bị treo, hàm lập tức trả kết quả tươi (nếu còn gần con trỏ) hoặc ``None``.
+    - ``target_at(x, y)`` đợi tối đa ``timeout_sec`` (mặc định 150ms); nếu quá hạn sẽ đánh dấu yêu cầu
+      là stale và trả ``None`` ngay để không treo luồng gọi.
+    - Hỗ trợ ``on_thread_start`` / ``on_thread_exit`` (dùng để gọi ``CoInitializeEx`` / ``CoUninitialize``).
+    """
+
+    def __init__(
+        self,
+        inner: TargetProvider,
+        *,
+        timeout_sec: float = _DEFAULT_MSAA_TIMEOUT_SEC,
+        stale_distance_px: float = 52.0,
+        max_result_age_sec: float = 0.35,
+        thread_name: str = "SENSE-MSAA-Worker",
+        on_thread_start: Optional[Any] = None,
+        on_thread_exit: Optional[Any] = None,
+    ) -> None:
+        self._inner = inner
+        self.timeout_sec = max(0.02, float(timeout_sec))
+        self.stale_distance_px = max(12.0, float(stale_distance_px))
+        self.max_result_age_sec = max(0.05, float(max_result_age_sec))
+        self._thread_name = thread_name
+        self._on_thread_start = on_thread_start
+        self._on_thread_exit = on_thread_exit
+
+        self._cond = threading.Condition()
+        self._stop = False
+        self._closed = False
+        self._thread: Optional[threading.Thread] = None
+
+        self._req_seq: int = 0
+        self._pending_req: Optional[Tuple[int, float, float, float]] = None
+        self._busy: bool = False
+        self._done_seq: int = 0
+        self._latest_result: Optional[Tuple[int, float, float, Optional[SnapTarget], float]] = None
+        self._timeout_count: int = 0
+
+    @property
+    def timeout_count(self) -> int:
+        with self._cond:
+            return self._timeout_count
+
+    @property
+    def is_busy(self) -> bool:
+        with self._cond:
+            return self._busy
+
+    def _ensure_worker_locked(self) -> bool:
+        if self._closed or self._stop:
+            return False
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        self._thread = threading.Thread(
+            target=self._worker_loop,
+            name=self._thread_name,
+            daemon=True,
+        )
+        self._thread.start()
+        return True
+
+    def _worker_loop(self) -> None:
+        if self._on_thread_start is not None:
+            try:
+                self._on_thread_start()
+            except Exception:
+                pass
+        try:
+            while True:
+                with self._cond:
+                    while self._pending_req is None and not self._stop:
+                        self._cond.wait(timeout=0.25)
+                    if self._stop:
+                        break
+                    req = self._pending_req
+                    self._pending_req = None
+                    self._busy = True
+                assert req is not None
+                seq, qx, qy, submitted_at = req
+                target: Optional[SnapTarget] = None
+                try:
+                    target = self._inner.target_at(qx, qy)
+                except Exception:
+                    target = None
+                finished_at = time.monotonic()
+                elapsed = finished_at - submitted_at
+                with self._cond:
+                    self._busy = False
+                    self._done_seq = max(self._done_seq, seq)
+                    # Loại bỏ kết quả quá hạn (stale do app đích phản hồi chậm hơn timeout_sec)
+                    if elapsed <= self.timeout_sec and not self._stop:
+                        self._latest_result = (seq, qx, qy, target, finished_at)
+                    else:
+                        self._timeout_count += 1
+                    self._cond.notify_all()
+        finally:
+            if self._on_thread_exit is not None:
+                try:
+                    self._on_thread_exit()
+                except Exception:
+                    pass
+
+    def _fresh_result_locked(self, x: float, y: float, now_mono: float) -> Optional[SnapTarget]:
+        if self._latest_result is None:
+            return None
+        _seq, rx, ry, target, finished_at = self._latest_result
+        if (now_mono - finished_at) > self.max_result_age_sec:
+            return None
+        if math.hypot(x - rx, y - ry) > self.stale_distance_px:
+            return None
+        return target
+
+    def poll_target(self, x: float, y: float) -> Tuple[Optional[SnapTarget], bool]:
+        """Không chặn (0ms): gửi yêu cầu mới nếu worker rảnh và trả ``(target_hiện_tại, vừa_cập_nhật)``."""
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None, False
+        now_mono = time.monotonic()
+        with self._cond:
+            if self._closed or self._stop:
+                return None, False
+            self._ensure_worker_locked()
+            # Chỉ ghi đè yêu cầu mới nếu worker rảnh (tránh tạo backlog khi app đích bị treo)
+            if not self._busy and self._pending_req is None:
+                self._req_seq += 1
+                self._pending_req = (self._req_seq, float(x), float(y), now_mono)
+                self._cond.notify()
+            fresh = self._fresh_result_locked(x, y, now_mono)
+            return fresh, (fresh is not None)
+
+    def target_at(self, x: float, y: float) -> Optional[SnapTarget]:
+        """Truy vấn bất đồng bộ có giới hạn thời gian ``timeout_sec`` (~150ms), không bao giờ treo vô hạn."""
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        now_mono = time.monotonic()
+        with self._cond:
+            if self._closed or self._stop:
+                return None
+            if not self._ensure_worker_locked():
+                return None
+            deadline = now_mono + self.timeout_sec
+            while self._busy and not self._stop:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    self._timeout_count += 1
+                    return None
+                self._cond.wait(timeout=remaining)
+            if self._stop:
+                return None
+            fresh = self._fresh_result_locked(x, y, time.monotonic())
+            if fresh is not None:
+                return fresh
+            self._req_seq += 1
+            my_seq = self._req_seq
+            self._pending_req = (my_seq, float(x), float(y), time.monotonic())
+            self._cond.notify()
+
+            while self._done_seq < my_seq and not self._stop:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    self._timeout_count += 1
+                    return None
+                self._cond.wait(timeout=remaining)
+
+            if self._stop or self._latest_result is None:
+                return None
+            res_seq, _rx, _ry, target, _ts = self._latest_result
+            if res_seq != my_seq:
+                return None
+            return target
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+            self._stop = True
+            self._pending_req = None
+            self._latest_result = None
+            th = self._thread
+            self._thread = None
+            self._cond.notify_all()
+        if th is not None and th.is_alive() and threading.current_thread() is not th:
+            th.join(timeout=max(0.25, self.timeout_sec * 2.0))
+        try:
+            self._inner.close()
+        except Exception:
+            pass
 
 
 if IS_WINDOWS:
@@ -119,8 +356,8 @@ if IS_WINDOWS:
             ]
 
 
-class Win32MsaaTargetProvider(TargetProvider):
-    """Truy vấn hộp bao control tương tác Windows bằng MSAA (``oleacc.AccessibleObjectFromPoint``)."""
+class _Win32MsaaSyncBackend(TargetProvider):
+    """Lõi gọi Win32 MSAA đồng bộ (chỉ chạy trên luồng COM STA chuyên biệt)."""
 
     def __init__(self) -> None:
         self._own_pid = os.getpid()
@@ -139,6 +376,8 @@ class Win32MsaaTargetProvider(TargetProvider):
 
                 self._ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
                 self._ole32.CoInitializeEx.restype = ctypes.c_long
+                self._ole32.CoUninitialize.argtypes = []
+                self._ole32.CoUninitialize.restype = None
 
                 self._oleacc.AccessibleObjectFromPoint.argtypes = [
                     wintypes.POINT,
@@ -166,17 +405,30 @@ class Win32MsaaTargetProvider(TargetProvider):
             except Exception:
                 self._available = False
 
-    def _ensure_com_init(self) -> None:
+    def com_init_thread(self) -> None:
         if not self._available or self._ole32 is None:
             return
         if getattr(self._tls, "com_inited", False):
             return
         try:
-            # S_OK (0) hoặc S_FALSE (1) hoặc RPC_E_CHANGED_MODE (0x80010106) đều có thể tiếp tục an toàn
-            self._ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
+            hr = int(self._ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED))
+            # Chỉ gọi CoUninitialize khi CoInitializeEx trả S_OK (0) hoặc S_FALSE (1)
             self._tls.com_inited = True
+            self._tls.com_needs_uninit = hr in (0, 1)
         except Exception:
             self._tls.com_inited = False
+            self._tls.com_needs_uninit = False
+
+    def com_uninit_thread(self) -> None:
+        if not self._available or self._ole32 is None:
+            return
+        if getattr(self._tls, "com_needs_uninit", False):
+            try:
+                self._ole32.CoUninitialize()
+            except Exception:
+                pass
+        self._tls.com_inited = False
+        self._tls.com_needs_uninit = False
 
     def target_at(self, x: float, y: float) -> Optional[SnapTarget]:
         if not self._available or self._oleacc is None or self._oleaut32 is None or self._user32 is None:
@@ -184,7 +436,7 @@ class Win32MsaaTargetProvider(TargetProvider):
         if not (math.isfinite(x) and math.isfinite(y)):
             return None
 
-        self._ensure_com_init()
+        self.com_init_thread()
 
         pacc = ctypes.c_void_p()
         var_child = _VARIANT()
@@ -245,7 +497,8 @@ class Win32MsaaTargetProvider(TargetProvider):
 
             if hr_role != 0 or var_role.vt != _VT_I4:
                 return None
-            role = int(var_role.val1)
+            # Đọc 32-bit có dấu chuẩn VT_I4 để loại rác 32 bit cao trên x64
+            role = extract_variant_i4(var_role)
             if role not in INTERACTIVE_MSAA_ROLES:
                 return None
 
@@ -307,6 +560,42 @@ class Win32MsaaTargetProvider(TargetProvider):
                     pass
 
 
+class Win32MsaaTargetProvider(TargetProvider):
+    """Truy vấn hộp bao control tương tác Windows bằng MSAA trên luồng COM STA riêng (không chặn UI).
+
+    Mọi lời gọi ``AccessibleObjectFromPoint`` chạy ngoài luồng Tkinter với giới hạn timeout ~150ms,
+    loại bỏ kết quả cũ và tự động gọi ``CoUninitialize()`` khi đóng.
+    """
+
+    def __init__(self, *, timeout_sec: float = _DEFAULT_MSAA_TIMEOUT_SEC) -> None:
+        self._sync_backend = _Win32MsaaSyncBackend()
+        self._available = self._sync_backend._available
+        self._async_worker: Optional[AsyncTargetProvider] = None
+        if self._available:
+            self._async_worker = AsyncTargetProvider(
+                self._sync_backend,
+                timeout_sec=timeout_sec,
+                thread_name="SENSE-MSAA-COM",
+                on_thread_start=self._sync_backend.com_init_thread,
+                on_thread_exit=self._sync_backend.com_uninit_thread,
+            )
+
+    def poll_target(self, x: float, y: float) -> Tuple[Optional[SnapTarget], bool]:
+        if self._async_worker is None:
+            return None, False
+        return self._async_worker.poll_target(x, y)
+
+    def target_at(self, x: float, y: float) -> Optional[SnapTarget]:
+        if self._async_worker is None:
+            return None
+        return self._async_worker.target_at(x, y)
+
+    def close(self) -> None:
+        if self._async_worker is not None:
+            self._async_worker.close()
+            self._async_worker = None
+
+
 class MagneticSnapController:
     """Bộ điều phối lực hút con trỏ từ tính nhẹ về tâm phần tử tương tác khi di chuyển chậm."""
 
@@ -333,6 +622,11 @@ class MagneticSnapController:
         self._last_query_ts: float = -1e9
         self._cached_target: Optional[SnapTarget] = None
 
+    @property
+    def current_target(self) -> Optional[SnapTarget]:
+        """Mục tiêu MSAA gần nhất đang được hút dưới con trỏ (dùng cho Multimodal Voice + MSAA)."""
+        return self._cached_target
+
     def reset(self) -> None:
         self._last_pos = None
         self._last_ts = None
@@ -345,6 +639,13 @@ class MagneticSnapController:
             self.provider.close()
         except Exception:
             pass
+
+    def _query_provider(self, x: float, y: float) -> Optional[SnapTarget]:
+        poll_fn = getattr(self.provider, "poll_target", None)
+        if callable(poll_fn):
+            target, _fresh = poll_fn(x, y)
+            return target
+        return self.provider.target_at(x, y)
 
     def apply(self, x: float, y: float, now: float) -> Tuple[float, float, Optional[SnapTarget]]:
         """Trả về tọa độ ``(snapped_x, snapped_y, target)`` sau khi áp dụng lực hút nhẹ."""
@@ -377,7 +678,7 @@ class MagneticSnapController:
 
         if need_query:
             self._last_query_ts = now
-            queried = self.provider.target_at(x, y)
+            queried = self._query_provider(x, y)
             if queried is not None:
                 self._cached_target = queried
             elif self._cached_target is not None:

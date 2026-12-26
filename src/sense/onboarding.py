@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import queue
+import threading
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable, List, Optional, Tuple
@@ -10,6 +12,7 @@ from typing import Callable, List, Optional, Tuple
 from .config import SenseProfile, apply_profile_preset, resolve_app_icon_path
 from .device_manager import DeviceInfo, list_cameras, list_microphones
 from .model_manager import get_model_statuses
+from .model_manager_ui import ModelManagerDialog
 
 WIZARD_PRESET_CARDS: List[Tuple[str, str, str]] = [
     (
@@ -81,10 +84,17 @@ class OnboardingWizardDialog:
         self._on_start_ear_calib = on_start_ear_calib
         self._on_close_cb = on_close
         self._closed = False
+        self._ui_queue: "queue.SimpleQueue[Callable[[], None]]" = queue.SimpleQueue()
 
         self._step = 0
         self._cameras: List[DeviceInfo] = list_cameras(probe_cv2=False)
         self._mics: List[DeviceInfo] = list_microphones()
+        self._probing_cameras = False
+        self._model_dialog: Optional[ModelManagerDialog] = None
+        self._cmb_cam: Optional[ttk.Combobox] = None
+        self._lbl_cam_probe: Optional[tk.Label] = None
+        self._btn_probe_cam: Optional[tk.Button] = None
+        self._lbl_model_note: Optional[tk.Label] = None
 
         self.win = tk.Toplevel(parent)
         self.win.title("Hướng dẫn thiết lập SENSE v5.1")
@@ -95,8 +105,13 @@ class OnboardingWizardDialog:
             except Exception:
                 pass
         self.win.configure(bg="#0b1120")
-        self.win.geometry("540x430")
-        self.win.resizable(False, False)
+        sw = max(640, int(self.win.winfo_screenwidth()))
+        sh = max(480, int(self.win.winfo_screenheight()))
+        init_w = min(580, int(sw * 0.85))
+        init_h = min(490, int(sh * 0.85))
+        self.win.geometry(f"{init_w}x{init_h}")
+        self.win.minsize(min(500, init_w), min(430, init_h))
+        self.win.resizable(True, True)
         self.win.attributes("-topmost", True)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -252,13 +267,39 @@ class OnboardingWizardDialog:
                 fg="#e2e8f0",
                 font=("Segoe UI", 9, "bold"),
             ).pack(anchor="w", pady=(6, 4))
+            cam_row = tk.Frame(self._content, bg="#0b1120")
+            cam_row.pack(fill="x", pady=(0, 4))
             cmb_cam = ttk.Combobox(
-                self._content,
+                cam_row,
                 textvariable=self.var_cam,
                 values=[d.name for d in self._cameras],
                 state="readonly",
             )
-            cmb_cam.pack(fill="x", pady=(0, 14))
+            cmb_cam.pack(side="left", fill="x", expand=True, padx=(0, 6))
+            self._cmb_cam = cmb_cam
+            btn_probe = tk.Button(
+                cam_row,
+                text="Dò camera thật",
+                command=self._probe_real_cameras_async,
+                bg="#0369a1",
+                fg="#ffffff",
+                activebackground="#075985",
+                relief="flat",
+                padx=10,
+                pady=3,
+                font=("Segoe UI", 8, "bold"),
+            )
+            btn_probe.pack(side="right")
+            self._btn_probe_cam = btn_probe
+            self._lbl_cam_probe = tk.Label(
+                self._content,
+                text="Bấm 'Dò camera thật' nếu bạn cắm nhiều webcam USB.",
+                bg="#0b1120",
+                fg="#94a3b8",
+                font=("Segoe UI", 8),
+                anchor="w",
+            )
+            self._lbl_cam_probe.pack(fill="x", pady=(0, 10))
 
             tk.Label(
                 self._content,
@@ -273,28 +314,33 @@ class OnboardingWizardDialog:
                 values=[d.name for d in self._mics],
                 state="readonly",
             )
-            cmb_mic.pack(fill="x", pady=(0, 14))
+            cmb_mic.pack(fill="x", pady=(0, 12))
 
-            try:
-                statuses = get_model_statuses()
-                parts = [
-                    f"{st.spec.display_name}: {'Đã tải' if st.installed else 'Chưa tải'}"
-                    for st in statuses
-                ]
-                model_note = "Model AI offline: " + " | ".join(parts) + "\n(Tải nhanh bằng: python -m sense --download-model face_landmarker)"
-            except Exception:
-                model_note = "Có thể tải model AI offline bằng lệnh: python -m sense --list-models"
-            tk.Label(
-                self._content,
-                text=model_note,
+            model_box = tk.Frame(self._content, bg="#0f172a", padx=8, pady=6)
+            model_box.pack(fill="x", pady=(2, 8))
+            self._lbl_model_note = tk.Label(
+                model_box,
+                text=self._format_model_status_note(),
                 bg="#0f172a",
                 fg="#7dd3fc",
                 font=("Segoe UI", 8),
-                wraplength=480,
+                wraplength=420,
                 justify="left",
-                padx=8,
-                pady=6,
-            ).pack(fill="x", pady=(2, 8))
+                anchor="w",
+            )
+            self._lbl_model_note.pack(side="left", fill="x", expand=True)
+            tk.Button(
+                model_box,
+                text="Quản lý Model AI...",
+                command=self._open_model_manager,
+                bg="#0284c7",
+                fg="#ffffff",
+                activebackground="#0369a1",
+                relief="flat",
+                padx=10,
+                pady=4,
+                font=("Segoe UI", 8, "bold"),
+            ).pack(side="right", padx=(8, 0))
 
             tk.Label(
                 self._content,
@@ -304,7 +350,7 @@ class OnboardingWizardDialog:
                 font=("Segoe UI", 8, "italic"),
                 wraplength=480,
                 justify="left",
-            ).pack(anchor="w", pady=(8, 0))
+            ).pack(anchor="w", pady=(6, 0))
         elif self._step == 2:
             self._lbl_title.configure(text="Hiệu chuẩn & Tiện ích an toàn")
             calib_row = tk.Frame(self._content, bg="#0b1120")
@@ -354,7 +400,7 @@ class OnboardingWizardDialog:
                     anchor="w",
                 ).pack(fill="x", pady=5)
         else:
-            self._lbl_title.configure(text="Sẵn sàng sử dụng SENSE v5.0")
+            self._lbl_title.configure(text="Sẵn sàng sử dụng SENSE v5.1")
             summary = (
                 f"• Chế độ điều khiển: {self.var_preset.get()}\n"
                 f"• Camera: {self.var_cam.get()}\n"
@@ -379,6 +425,108 @@ class OnboardingWizardDialog:
                 padx=14,
                 pady=12,
             ).pack(fill="both", expand=True)
+
+    def _format_model_status_note(self) -> str:
+        try:
+            statuses = get_model_statuses()
+            parts = [
+                f"{st.spec.display_name}: {'Đã tải' if st.installed else 'Chưa tải'}"
+                for st in statuses
+            ]
+            return "Model AI offline: " + " | ".join(parts)
+        except Exception:
+            return "Model AI offline: bấm 'Quản lý Model AI...' để kiểm tra hoặc tải xuống."
+
+    def _open_model_manager(self) -> None:
+        if self._model_dialog is not None:
+            try:
+                self._model_dialog.win.lift()
+                return
+            except Exception:
+                self._model_dialog = None
+
+        def _on_changed() -> None:
+            if not self._closed and self._lbl_model_note is not None:
+                try:
+                    self._lbl_model_note.configure(text=self._format_model_status_note())
+                except Exception:
+                    pass
+
+        self._model_dialog = ModelManagerDialog(
+            self.win,
+            on_models_changed=_on_changed,
+            on_close=lambda: setattr(self, "_model_dialog", None),
+        )
+
+    def _probe_real_cameras_async(self) -> None:
+        """Dò webcam thật qua ``list_cameras(probe_cv2=True)`` ở luồng nền để không làm đơ UI."""
+        if self._probing_cameras:
+            return
+        self._probing_cameras = True
+        if self._btn_probe_cam is not None:
+            try:
+                self._btn_probe_cam.configure(state="disabled", text="Đang dò...")
+            except Exception:
+                pass
+        if self._lbl_cam_probe is not None:
+            try:
+                self._lbl_cam_probe.configure(text="Đang dò các cổng webcam thật...", fg="#38bdf8")
+            except Exception:
+                pass
+
+        def _worker() -> None:
+            probed = list_cameras(probe_cv2=True)
+
+            def _apply() -> None:
+                self._probing_cameras = False
+                if self._closed:
+                    return
+                self._cameras = probed
+                cur_idx = self._profile.camera_index
+                if self._cmb_cam is not None:
+                    try:
+                        self._cmb_cam.configure(values=[d.name for d in self._cameras])
+                        self.var_cam.set(self._camera_label_for(cur_idx))
+                    except Exception:
+                        pass
+                if self._btn_probe_cam is not None:
+                    try:
+                        self._btn_probe_cam.configure(state="normal", text="Dò camera thật")
+                    except Exception:
+                        pass
+                if self._lbl_cam_probe is not None:
+                    avail = sum(1 for c in probed if c.available)
+                    try:
+                        self._lbl_cam_probe.configure(
+                            text=f"Đã tìm thấy {avail} camera khả dụng.",
+                            fg="#86efac" if avail > 0 else "#fbbf24",
+                        )
+                    except Exception:
+                        pass
+
+            self._ui_queue.put(_apply)
+
+        threading.Thread(target=_worker, daemon=True, name="sense-probe-cam").start()
+        self._drain_ui_queue()
+
+    def _drain_ui_queue(self) -> None:
+        if self._closed:
+            return
+        while True:
+            try:
+                fn = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if not self._closed:
+                    fn()
+            except Exception:
+                pass
+        if not self._closed and self._probing_cameras:
+            try:
+                self.win.after(50, self._drain_ui_queue)
+            except Exception:
+                pass
 
     def _go_back(self) -> None:
         if self._step > 0:
@@ -407,6 +555,12 @@ class OnboardingWizardDialog:
         if self._closed:
             return
         self._closed = True
+        if getattr(self, "_model_dialog", None) is not None:
+            try:
+                self._model_dialog.close()
+            except Exception:
+                pass
+            self._model_dialog = None
         try:
             self.win.destroy()
         except Exception:

@@ -33,6 +33,17 @@ jobs:
         shell: pwsh
         run: python -m compileall -q src tests
 
+      - name: Verify packaging/sense.spec syntax & build_windows.ps1 UTF-8 BOM
+        shell: pwsh
+        run: |
+          python -c "import ast; from pathlib import Path; ast.parse(Path('packaging/sense.spec').read_text(encoding='utf-8'), filename='packaging/sense.spec'); print('SPEC SYNTAX OK')"
+          python -c "from pathlib import Path; raw = Path('packaging/build_windows.ps1').read_bytes(); assert raw.startswith(b'\xef\xbb\xbf'), 'build_windows.ps1 missing UTF-8 BOM!'; print('PS1 BOM OK')"
+          $raw = Get-Content -Raw -Encoding UTF8 'packaging/build_windows.ps1'
+          $tokens = $null; $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseInput($raw, [ref]$tokens, [ref]$errs) | Out-Null
+          if ($errs.Count -gt 0) { throw "PowerShell syntax error in build_windows.ps1" }
+          Write-Host "PS1 SYNTAX OK"
+
       - name: Run unit and E2E tests
         shell: pwsh
         env:

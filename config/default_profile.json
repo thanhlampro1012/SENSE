@@ -141,6 +141,7 @@
     "enabled": true,
     "language": "vi-VN",
     "engine": "auto",
+    "allow_online_fallback": false,
     "vosk_model_path": "",
     "whisper_model": "small",
     "whisper_device": "cpu",
@@ -436,6 +437,27 @@
         "quét công tắc",
         "quet cong tac",
         "switch scan"
+      ],
+      "target_click": [
+        "bấm cái này",
+        "bam cai nay",
+        "chọn cái này",
+        "chon cai nay",
+        "click this"
+      ],
+      "target_double_click": [
+        "nhấp đúp cái này",
+        "nhap dup cai nay",
+        "mở cái này",
+        "mo cai nay",
+        "double click this"
+      ],
+      "target_focus_dictate": [
+        "gõ vào đây",
+        "go vao day",
+        "nhập vào đây",
+        "nhap vao day",
+        "type here"
       ]
     }
   }

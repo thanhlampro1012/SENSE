@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import io
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Dict, List, Optional
@@ -32,13 +35,14 @@ from .fitts_benchmark import (
     load_fitts_csv,
 )
 from .hud import SenseHUD
-from .os_controller import SafeOSController, enable_per_monitor_dpi_awareness
+from .os_controller import IS_WINDOWS, SafeOSController, enable_per_monitor_dpi_awareness
 from .steering_benchmark import (
     SteeringBenchmarkApp,
     generate_steering_markdown_report,
     load_steering_csv,
 )
 from .survey import SurveyResponse, anonymize_surveys, load_survey_csv
+from .system_tray import SingleInstanceGuard
 from .telemetry_replay import TelemetryRecorder, TelemetryReplayTracker
 from .vision_tracker import create_tracker
 from .voice_eval import format_voice_eval_report, run_voice_evaluation
@@ -135,6 +139,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--tray",
         action="store_true",
         help="Khởi chạy ẩn xuống khay hệ thống Windows (System Tray).",
+    )
+    parser.add_argument(
+        "--allow-multiple",
+        action="store_true",
+        help="Cho phép chạy đồng thời nhiều phiên SENSE (tắt khóa đơn tiến trình Windows Mutex).",
     )
     ui_mode_group = parser.add_mutually_exclusive_group()
     ui_mode_group.add_argument(
@@ -337,8 +346,46 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _ensure_valid_stdio(*, attach_console: bool = True) -> None:
+    """Bảo vệ ``sys.stdout`` / ``sys.stderr`` khi đóng gói PyInstaller ``console=False`` hoặc ``pythonw.exe``.
+
+    Khi thiếu stream, ưu tiên gắn console cha (nếu chạy từ cmd/PowerShell ``SENSE.exe --help/--doctor``),
+    nếu không có console cha thì chuyển sang stream UTF-8 an toàn để ``argparse`` không bao giờ crash ``AttributeError``.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    attached = False
+    if attach_console and IS_WINDOWS:
+        try:
+            ATTACH_PARENT_PROCESS = -1
+            if ctypes.windll.kernel32.AttachConsole(ATTACH_PARENT_PROCESS):
+                attached = True
+        except Exception:
+            attached = False
+
+    if attached:
+        for attr in ("stdout", "stderr"):
+            if getattr(sys, attr, None) is None:
+                try:
+                    setattr(sys, attr, open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1))
+                except OSError:
+                    setattr(sys, attr, io.StringIO())
+    else:
+        for attr in ("stdout", "stderr"):
+            if getattr(sys, attr, None) is None:
+                try:
+                    setattr(sys, attr, open(os.devnull, "w", encoding="utf-8", errors="replace"))
+                except OSError:
+                    setattr(sys, attr, io.StringIO())
+
+
 def _safe_print(text: str, *, err: bool = False) -> None:
     stream = sys.stderr if err else sys.stdout
+    if stream is None:
+        _ensure_valid_stdio(attach_console=False)
+        stream = sys.stderr if err else sys.stdout
+    if stream is None:
+        return
     try:
         print(text, file=stream)
     except UnicodeEncodeError:
@@ -474,8 +521,9 @@ def _run_fitts_analysis(
 
 
 def _configure_stdio_utf8() -> None:
+    _ensure_valid_stdio(attach_console=True)
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
+        if stream is not None and hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
@@ -731,6 +779,16 @@ def main(argv: list[str] | None = None) -> int:
         dry_run = profile.dry_run
 
     enable_per_monitor_dpi_awareness()
+    instance_guard: Optional[SingleInstanceGuard] = None
+    if not args.allow_multiple:
+        instance_guard = SingleInstanceGuard()
+        if not instance_guard.acquire():
+            instance_guard.notify_existing_instance()
+            _safe_print(
+                "[SENSE] Một phiên SENSE khác đang chạy (đã gửi tín hiệu hiện cửa sổ đang hoạt động)."
+            )
+            return 0
+
     controller = SafeOSController(
         dry_run=dry_run,
         use_virtual_screen=profile.head_mapping.use_virtual_screen,
@@ -781,6 +839,8 @@ def main(argv: list[str] | None = None) -> int:
             recorder.close()
         if hud is not None and getattr(hud, "_running", False):
             hud._on_close()
+        if instance_guard is not None:
+            instance_guard.release()
     return 0
 
 

@@ -77,6 +77,7 @@ class HeadPoseMapper:
         self.origin_y = int(origin_y)
         self.screen_width = max(1, int(screen_width))
         self.screen_height = max(1, int(screen_height))
+        self.sensitivity_scale: float = 1.0
         self._tz_ema: Optional[float] = None
         self._last_pose_ts: Optional[float] = None
         self._last_yaw: Optional[float] = None
@@ -92,6 +93,16 @@ class HeadPoseMapper:
         self.origin_y = int(origin_y)
         self.screen_width = max(1, int(width))
         self.screen_height = max(1, int(height))
+
+    def set_sensitivity_scale(self, scale: float) -> None:
+        """Đặt hệ số nhân độ nhạy đầu không phá hủy hiệu chuẩn (dùng cho Per-App Profiles)."""
+        try:
+            val = float(scale)
+        except (TypeError, ValueError):
+            val = 1.0
+        if not math.isfinite(val):
+            val = 1.0
+        self.sensitivity_scale = max(0.5, min(1.8, val))
 
     def map_to_screen(self, norm_x: float, norm_y: float) -> Tuple[float, float]:
         """Ánh xạ chế độ 2D từ tọa độ mũi chuẩn hóa [0..1] (tương thích v1 & fallback)."""
@@ -109,6 +120,10 @@ class HeadPoseMapper:
 
         if self.cfg.invert_x:
             rx = 1.0 - rx
+
+        if abs(self.sensitivity_scale - 1.0) > 1e-6:
+            rx = 0.5 + (rx - 0.5) * self.sensitivity_scale
+            ry = 0.5 + (ry - 0.5) * self.sensitivity_scale
 
         rx = self._apply_center_curve(rx, self.cfg.gain_exponent)
         ry = self._apply_center_curve(ry, self.cfg.gain_exponent)
@@ -132,6 +147,9 @@ class HeadPoseMapper:
 
         adj_yaw = float(yaw_deg) - self.cfg.yaw_offset_deg
         adj_pitch = float(pitch_deg) - self.cfg.pitch_offset_deg
+        if abs(self.sensitivity_scale - 1.0) > 1e-6:
+            adj_yaw *= self.sensitivity_scale
+            adj_pitch *= self.sensitivity_scale
 
         # Bù khoảng cách ngồi 3D nhẹ nhàng khi cúi gần hoặc ngả xa màn hình
         if (
